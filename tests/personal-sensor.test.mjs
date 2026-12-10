@@ -85,3 +85,36 @@ test("collector backfills the archive and preserves measurements during an outag
   assert.deepEqual(second.weatherTwins, first.weatherTwins, "the current city conditions stay available through the cache");
   assert.equal(JSON.parse(await readFile(outputFile, "utf8")).latest.pm25.value, 4.75);
 });
+
+test("Tuya augments the public sensor snapshot without moving the device ID or the API credentials into it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "personal-sensor-tuya-"));
+  const historyFile = join(root, "history.json"), outputFile = join(root, "public.json");
+  const env = { TUYA_CLIENT_ID: "fixture-client", TUYA_CLIENT_SECRET: "fixture-secret", TUYA_DEVICE_ID: "fixture-device" };
+  const timestamp = "2026-10-30T20:01:30.000Z";
+  const clock = () => now.getTime();
+  const fetchThermostat = async (url) => Response.json({ success: true, result: url.pathname === "/v1.0/token"
+    ? { access_token: "fixture-token" } : { properties: [{ code: "temp_current", value: 93, time: Date.parse(timestamp) }] } });
+  const fetchOutdoor = async (url) => {
+    if (url.pathname.endsWith("csvfiles.php")) return new Response(`<a href='${todayPath}'>today</a>`);
+    if (url.pathname.endsWith(todayPath)) return new Response(csv);
+    return Response.json([]);
+  };
+  const refresh = (fetchImpl, thermostatEnv = env) => fetchPersonalSensor(now, { historyFile, outputFile, fetchImpl: fetchOutdoor,
+    thermostat: { env: thermostatEnv, clock, fetchImpl, log: () => {} } });
+  const first = await refresh(fetchThermostat);
+  const json = await readFile(outputFile, "utf8");
+  const privateData = JSON.parse(await readFile(historyFile, "utf8"));
+  assert.equal(first.latest.temperature.value, 1.5);
+  assert.equal(first.updatedAt, "2026-10-30T20:07:09.000Z");
+  assert.deepEqual(JSON.parse(json).thermostat, {
+    status: "ok", checkedAt: now.toISOString(), maxAgeMinutes: 45, points: [{ timestamp, value: 9.3 }],
+  });
+  assert.deepEqual(privateData.thermostatArchive.points, first.thermostat.points);
+  for (const hidden of [...Object.values(env), "fixture-token", "thermostatArchive", privateData.thermostatArchive.deviceKey]) assert.ok(!json.includes(hidden));
+  const stale = await refresh(async () => new Response(null, { status: 503 }));
+  assert.equal(stale.thermostat.status, "stale");
+  assert.deepEqual(stale.thermostat.points, first.thermostat.points);
+  assert.equal(stale.status, "ok", "a Tuya outage does not make the outdoor sensor stale");
+  const disabled = await refresh(fetchThermostat, {});
+  assert.equal(disabled.thermostat, undefined);
+});

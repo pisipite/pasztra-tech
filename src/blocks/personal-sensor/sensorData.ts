@@ -1,9 +1,43 @@
 import { dateFromInput, endOfWeek, startOfWeek, timestampInPeriod } from "../../dateUtils";
 import { addCalendarDays, addCalendarMonths, dateKey, startOfDay } from "../../timeZone";
 import type { PeriodKey } from "../../types";
-import type { SensorChartPoint, SensorMetric, SensorPoint } from "./types";
+import type { SensorChartPoint, SensorMetric, SensorPoint, ThermostatReading } from "./types";
 
-export const SENSOR_METRICS: SensorMetric[] = ["pm25", "pm10", "temperature", "humidity", "pressure"];
+const SENSOR_METRICS: SensorMetric[] = ["pm25", "pm10", "temperature", "humidity", "pressure", "indoorTemperature"];
+
+/** Match the outdoor chart's ten-minute slots while retaining Tuya's actual
+ * report time for the measurement and freshness labels. */
+export function thermostatSensorPoints(points: ThermostatReading[], now = Date.now()): SensorPoint[] {
+  const slots = new Map<number, SensorPoint>();
+  const slotMs = 10 * 60_000;
+  for (const point of points) {
+    const time = Date.parse(point.timestamp);
+    if (!Number.isFinite(time) || time > now || !Number.isFinite(point.value)) continue;
+    const slot = Math.floor(time / slotMs) * slotMs;
+    const previous = slots.get(slot)?.observedAt?.indoorTemperature;
+    if (!previous || time >= Date.parse(previous)) {
+      slots.set(slot, {
+        timestamp: new Date(slot).toISOString(),
+        indoorTemperature: point.value,
+        observedAt: { indoorTemperature: point.timestamp },
+      });
+    }
+  }
+  return [...slots.values()];
+}
+
+/** Only combine matching slots for the tooltip. The two line paths are drawn
+ * from their own samples so that neither creates gaps in the other series. */
+export function temperatureChartReadout(outdoor: SensorChartPoint[], indoor: SensorChartPoint[]) {
+  const byTime = new Map(outdoor.filter(({ temperature }) => Number.isFinite(temperature)).map((point) => [point.timestamp, point]));
+  for (const point of indoor) if (Number.isFinite(point.indoorTemperature)) {
+    const sameSlot = byTime.get(point.timestamp);
+    byTime.set(point.timestamp, sameSlot
+      ? { ...sameSlot, ...point, ranges: { ...sameSlot.ranges, ...point.ranges } }
+      : point);
+  }
+  return [...byTime.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+}
 
 // The arrow represents the net change between two real measurements, not a
 // claim that values moved continuously in the same direction for an hour.

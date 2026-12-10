@@ -5,6 +5,7 @@ import { unzipSync } from "fflate";
 import { PERSONAL_SENSOR_SOURCE as SOURCE } from "./data-sources/personal-sensor-source.mjs";
 import { freshSensorClimate } from "../shared/climateInsights.mjs";
 import { getWeatherTwins } from "./weather-twins.mjs";
+import { collectTuyaThermostat } from "./tuya-thermostat.mjs";
 
 const metrics = ["pm25", "pm10", "temperature", "humidity", "pressure"];
 const bucketMs = SOURCE.bucketMinutes * 60_000;
@@ -104,6 +105,12 @@ export async function fetchPersonalSensor(now = new Date(), options = {}) {
   const outputFile = options.outputFile ?? resolve("public/data/personal-sensor.json");
   const savedHistory = await readJson(historyFile);
   const savedPublication = await readJson(outputFile);
+  const thermostatTask = collectTuyaThermostat({
+    fetchImpl, previous: savedHistory?.thermostatArchive, ...options.thermostat,
+  }).catch(() => {
+    console.warn("Smart Life termosztát: a külön adatgyűjtő nem futott le.");
+    return null;
+  });
   // A newly configured chip must never inherit another device's readings.
   const history = savedHistory?.sensorId === SOURCE.chipId ? savedHistory : null;
   const published = savedPublication?.sensorId === SOURCE.chipId ? savedPublication : null;
@@ -162,17 +169,23 @@ export async function fetchPersonalSensor(now = new Date(), options = {}) {
   const weatherTwins = climate ? await getWeatherTwins(climate, now, {
     fetchImpl, cacheFile: resolve(dirname(historyFile), "weather-city-conditions.json"),
   }).catch(() => []) : [];
+  const thermostat = await thermostatTask;
   const result = {
     source: "Madavi", sensorId: SOURCE.chipId, sensorName: SOURCE.name,
     sourceUrl: new URL(`csvfiles.php?sensor=${encodeURIComponent(SOURCE.chipId)}`, SOURCE.archiveBase).href,
     checkedAt: now.toISOString(), updatedAt,
     status: !points.length ? "unavailable" : error || !fresh ? "stale" : "ok",
     error, bucketMinutes: SOURCE.bucketMinutes, latest, points, weatherTwins,
+    ...(thermostat ? { thermostat: thermostat.snapshot } : {}),
     collection: { archiveChecks },
   };
   await Promise.all([mkdir(dirname(historyFile), { recursive: true }), mkdir(dirname(outputFile), { recursive: true })]);
-  const serialized = `${JSON.stringify(result)}\n`;
-  await Promise.all([writeFile(historyFile, serialized), writeFile(outputFile, serialized)]);
+  const thermostatArchive = thermostat?.archive ?? savedHistory?.thermostatArchive;
+  const archived = thermostatArchive ? { ...result, thermostatArchive } : result;
+  await Promise.all([
+    writeFile(historyFile, `${JSON.stringify(archived)}\n`),
+    writeFile(outputFile, `${JSON.stringify(result)}\n`),
+  ]);
   console.log(`Saját szenzor: ${fetched} beolvasott mérés, ${points.length} tárolt idősáv; ${result.status}.`);
   return result;
 }

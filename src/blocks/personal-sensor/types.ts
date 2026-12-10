@@ -1,4 +1,5 @@
-export type SensorMetric = "pm25" | "pm10" | "temperature" | "humidity" | "pressure";
+export type OutdoorSensorMetric = "pm25" | "pm10" | "temperature" | "humidity" | "pressure";
+export type SensorMetric = OutdoorSensorMetric | "indoorTemperature";
 export interface SensorPoint {
   timestamp: string;
   pm25?: number;
@@ -6,6 +7,7 @@ export interface SensorPoint {
   temperature?: number;
   humidity?: number;
   pressure?: number;
+  indoorTemperature?: number;
   observedAt?: Partial<Record<SensorMetric, string>>;
 }
 export interface SensorChartPoint extends SensorPoint {
@@ -19,6 +21,16 @@ export interface SensorWeatherTwin {
   humidityPct: number;
   observedAt: number;
 }
+export interface ThermostatReading {
+  timestamp: string;
+  value: number;
+}
+export interface ThermostatData {
+  checkedAt: string;
+  status: "ok" | "stale" | "unavailable";
+  maxAgeMinutes: number;
+  points: ThermostatReading[];
+}
 export interface PersonalSensorData {
   sensorId: string;
   sensorName: string;
@@ -29,7 +41,8 @@ export interface PersonalSensorData {
   status: "ok" | "stale" | "unavailable";
   error?: string | null;
   bucketMinutes: number;
-  latest: Partial<Record<SensorMetric, { value: number; timestamp: string }>>;
+  latest: Partial<Record<OutdoorSensorMetric, { value: number; timestamp: string }>>;
   points: SensorPoint[];
   weatherTwins?: SensorWeatherTwin[];
+  thermostat?: ThermostatData;
 }

@@ -9,25 +9,28 @@ import { observationSegments } from "../../observationQuality";
 import { dateParts, dateTimeFormatter, dayTicks } from "../../timeZone";
 import type { PeriodKey } from "../../types";
 import { usePeriodSelection } from "../../usePeriodSelection";
-import { recentSensorTrend, sensorChartData } from "./sensorData";
+import { recentSensorTrend, sensorChartData, temperatureChartReadout, thermostatSensorPoints } from "./sensorData";
 import { SensorClimateHighlights } from "./SensorClimateHighlights";
 import { lastDailyParticulate, PARTICULATE_LIMITS, PARTICULATE_SOURCES, pm10DailyLimit, pm10LimitForDay, WHO_PM25_DAILY_GUIDELINE } from "./particulateReference";
-import type { PersonalSensorData, SensorMetric } from "./types";
+import type { OutdoorSensorMetric, PersonalSensorData, SensorMetric } from "./types";
 import "./personalSensor.css";
 
-const METRICS: Array<{ key: SensorMetric; label: string; unit: string; color: string; decimals: number }> = [
+type Metric<Key extends SensorMetric = SensorMetric> = { key: Key; label: string; unit: string; color: string; decimals: number };
+const METRICS: Metric<OutdoorSensorMetric>[] = [
   { key: "pm25", label: "PM2,5", unit: "µg/m³", color: "var(--personal-pm25)", decimals: 1 },
   { key: "pm10", label: "PM10", unit: "µg/m³", color: "var(--personal-pm10)", decimals: 1 },
   { key: "temperature", label: "Hőmérséklet", unit: "°C", color: "var(--personal-pm25)", decimals: 1 },
   { key: "humidity", label: "Páratartalom", unit: "%", color: "var(--personal-humidity)", decimals: 1 },
   { key: "pressure", label: "Légnyomás", unit: "hPa", color: "var(--personal-pressure)", decimals: 1 },
 ];
+const THERMOSTAT_METRIC: Metric = { key: "indoorTemperature", label: "Benti hőmérséklet", unit: "°C", color: "var(--atlas-plum)", decimals: 1 };
 const EXPLANATIONS: Record<SensorMetric, string> = {
   pm25: "A legfeljebb 2,5 mikrométeres lebegő részecskék tömege egy köbméter levegőben. A szenzor tájékoztató mérést ad, nem hatósági minősítést.",
   pm10: "A legfeljebb 10 mikrométeres lebegő részecskék tömege egy köbméter levegőben. Ebbe a PM2,5 részecskék is beletartoznak, ezért a két értéket nem kell összeadni.",
   temperature: "A BME280 szenzor közelében mért levegő hőmérséklete. Az elhelyezés és a napsütés is befolyásolhatja az értéket.",
   humidity: "A levegő relatív páratartalma: azt mutatja, mennyire van közel a levegő a telítettséghez. A hőmérséklet változásával is módosulhat.",
   pressure: "A szenzor helyén mért légnyomás hektopascalban. Ez nem a tengerszintre átszámított időjárási érték.",
+  indoorTemperature: "A Smart Life termosztát által jelentett hőmérséklet. Ez a mért érték, nem a beállított célhőmérséklet; az oldal nem vezérli a termosztátot.",
 };
 const PERIODS: Array<{ key: PeriodKey; label: string }> = [
   { key: "day", label: "Nap" }, { key: "week", label: "Hét" }, { key: "month", label: "Hónap" },
@@ -47,10 +50,10 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
   const [data, setData] = useState<PersonalSensorData | null>(null);
   const [selected, setSelected] = useState<SensorMetric>("pm25");
   const [openInfo, setOpenInfo] = useState<SensorMetric | null>(null);
-  const [hovered, setHovered] = useState<number | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [clock, setClock] = useState(Date.now());
+  const [clock, setClock] = useState(() => Date.now());
   const [viewWidth, setViewWidth] = useState(1000);
   const chartRef = useRef<HTMLDivElement>(null);
 
@@ -67,9 +70,9 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
   }, [endpoint]);
 
   useEffect(() => {
-    void load();
+    const initial = window.setTimeout(() => { void load(); }, 0);
     const timer = window.setInterval(() => { setClock(Date.now()); void load(); }, 60_000);
-    return () => window.clearInterval(timer);
+    return () => { window.clearTimeout(initial); window.clearInterval(timer); };
   }, [load]);
 
   const refresh = async () => {
@@ -85,15 +88,32 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
   };
 
   const chart = useMemo(() => sensorChartData(data?.points ?? [], period, anchor, customStart, customEnd, clock), [data, period, anchor, customStart, customEnd, clock]);
+  const thermostat = data?.thermostat;
+  const thermostatReadings = thermostat?.points;
+  const thermostatLatest = thermostatReadings?.at(-1);
+  const indoorPoints = useMemo(() => thermostatSensorPoints(thermostatReadings ?? [], clock), [thermostatReadings, clock]);
+  const indoorChart = useMemo(() => sensorChartData(indoorPoints, period, anchor, customStart, customEnd, clock), [indoorPoints, period, anchor, customStart, customEnd, clock]);
   const dailyParticulate = useMemo(() => ({
     pm25: lastDailyParticulate(data?.points ?? [], "pm25", chart.start, chart.end, clock, data?.bucketMinutes ?? 10),
     pm10: lastDailyParticulate(data?.points ?? [], "pm10", chart.start, chart.end, clock, data?.bucketMinutes ?? 10),
   }), [data, chart.start, chart.end, clock]);
   const trends = useMemo(() => Object.fromEntries(METRICS.map((metric) => [metric.key,
     recentSensorTrend(data?.points ?? [], metric.key, data?.latest?.[metric.key], clock),
-  ])) as Record<SensorMetric, ReturnType<typeof recentSensorTrend>>, [data, clock]);
-  const visible = selected === "pm25" || selected === "pm10" ? METRICS.slice(0, 2) : METRICS.filter((metric) => metric.key === selected);
-  const amounts = chart.data.flatMap((point) => visible.flatMap(({ key }) => {
+  ])) as Record<OutdoorSensorMetric, ReturnType<typeof recentSensorTrend>>, [data, clock]);
+  const metricKey = selected === "indoorTemperature" && !thermostat ? "temperature" : selected;
+  const isParticulate = metricKey === "pm25" || metricKey === "pm10";
+  const compareTemperature = Boolean(thermostat && (metricKey === "temperature" || metricKey === "indoorTemperature"));
+  const metricCards: Metric[] = thermostat
+    ? METRICS.flatMap<Metric>((metric) => metric.key === "temperature"
+      ? [{ ...metric, label: "Kinti hőmérséklet" }, THERMOSTAT_METRIC] : [metric])
+    : METRICS;
+  const visible = isParticulate ? metricCards.slice(0, 2) : metricCards.filter((metric) =>
+    compareTemperature ? (metric.key === "temperature" || metric.key === "indoorTemperature") : metric.key === metricKey);
+  const plotFor = (key: SensorMetric) => key === "indoorTemperature" ? indoorChart : chart;
+  const hoverPoints = useMemo(() => compareTemperature ? temperatureChartReadout(chart.data, indoorChart.data) : chart.data,
+    [compareTemperature, chart.data, indoorChart.data]);
+  const indoorTrend = thermostat?.status === "ok" ? recentSensorTrend(indoorPoints, "indoorTemperature", thermostatLatest, clock) : null;
+  const amounts = visible.flatMap(({ key }) => plotFor(key).data.flatMap((point) => {
     const range = point.ranges?.[key], value = point[key];
     return range ? [range.min, range.max] : value === undefined ? [] : [value];
   }));
@@ -115,17 +135,17 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
   const x = (timestamp: string) => left + (Date.parse(timestamp) - chart.start) / span * (width - left - right);
   const low = amounts.length ? Math.min(...amounts) : 0, high = amounts.length ? Math.max(...amounts) : 1;
   const margin = Math.max((high - low) * .12, selected === "pressure" ? .5 : 1);
-  const minimum = selected === "pm25" || selected === "pm10" ? 0 : low - margin;
+  const minimum = isParticulate ? 0 : low - margin;
   const maximum = Math.max(minimum + 1, high + margin);
   const y = (value: number) => bottom - (value - minimum) / (maximum - minimum) * (bottom - top);
-  const active = hovered === null ? undefined : chart.data[hovered];
+  const active = hoverPoints.find((point) => point.timestamp === hovered);
   const pointerMove = (event: PointerEvent<SVGSVGElement>) => {
-    if (!chart.data.length) return;
+    if (!hoverPoints.length) return;
     const transform = event.currentTarget.getScreenCTM();
     if (!transform) return;
     const cursor = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse()).x;
-    const index = chart.data.reduce((best, point, index) => Math.abs(x(point.timestamp) - cursor) < Math.abs(x(chart.data[best].timestamp) - cursor) ? index : best, 0);
-    setHovered(Math.abs(x(chart.data[index].timestamp) - cursor) < (width - left - right) * .02 ? index : null);
+    const closest = hoverPoints.reduce((best, point) => Math.abs(x(point.timestamp) - cursor) < Math.abs(x(best.timestamp) - cursor) ? point : best);
+    setHovered(Math.abs(x(closest.timestamp) - cursor) < (width - left - right) * .02 ? closest.timestamp : null);
   };
   const dateIntervals = compactPlot ? 3 : 4;
   const ticks = period === "day" ? dayTicks(anchor).filter((_, index, all) => !compactPlot || index % 2 === 0 || index === all.length - 1)
@@ -136,7 +156,6 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
   const columns = ticks.map(({ ratio }) => left + ratio * (width - left - right));
   const lastUpdate = data?.updatedAt && Number.isFinite(Date.parse(data.updatedAt)) ? Date.parse(data.updatedAt) : NaN;
   const fresh = Number.isFinite(lastUpdate) && clock - lastUpdate <= 30 * 60_000 && clock >= lastUpdate;
-  const isParticulate = selected === "pm25" || selected === "pm10";
   const dailyLimit = dailyParticulate.pm10.dayStart === null ? pm10DailyLimit(dateParts(chart.start).year) : pm10LimitForDay(dailyParticulate.pm10.dayStart);
   const particulateRows = [
     { label: "PM2,5", result: dailyParticulate.pm25, referenceLabel: "WHO-ajánlás · 24 óra", reference: WHO_PM25_DAILY_GUIDELINE, note: "Nem jogszabályi határérték." },
@@ -155,14 +174,17 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
     <div className="personal-sensor__intro"><button className="refresh-button" disabled={busy || loading} onClick={() => void refresh()}><span aria-hidden="true">↻ </span>{busy ? "Frissítés…" : import.meta.env.DEV ? "Frissítés" : refreshLabel}</button></div>
     {(message || data?.error) && <p className="personal-sensor__message" role="status">{message || "A forrás nem válaszolt teljesen; a korábban rögzített mérések láthatók."}</p>}
     <SensorClimateHighlights data={data} clock={clock} />
-    <div className="personal-sensor__metrics" aria-label="Mért értékek">
-      {METRICS.map((metric) => {
-        const latest = data?.latest?.[metric.key];
+    <div className={`personal-sensor__metrics${thermostat ? " has-thermostat" : ""}`} aria-label="Mért értékek">
+      {metricCards.map((metric) => {
+        const { key } = metric;
+        const isIndoor = key === "indoorTemperature";
+        const latest = isIndoor ? thermostatLatest : data?.latest?.[key];
         const timestamp = latest && Number.isFinite(Date.parse(latest.timestamp)) ? Date.parse(latest.timestamp) : NaN;
         const valid = latest && Number.isFinite(latest.value) && Number.isFinite(timestamp) && timestamp <= clock;
-        const old = valid && clock - timestamp > 30 * 60_000;
-        const isSelected = selected === metric.key || ((selected === "pm25" || selected === "pm10") && (metric.key === "pm25" || metric.key === "pm10"));
-        const trend = trends[metric.key];
+        const maxAge = isIndoor ? thermostat?.maxAgeMinutes ?? 45 : 30;
+        const old = valid && (clock - timestamp > maxAge * 60_000 || (isIndoor && thermostat?.status !== "ok"));
+        const isSelected = visible.some(({ key }) => key === metric.key);
+        const trend = isIndoor ? indoorTrend : trends[key];
         const rounded = trend ? Number(trend.delta.toFixed(1)) : 0;
         const trendUnit = metric.key === "humidity" ? "százalékpont" : metric.unit;
         const trendText = !trend ? "— Nincs elég friss adat · kb. 1 óra"
@@ -176,7 +198,7 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
           <button type="button" className="personal-sensor__metric-select" aria-pressed={isSelected} onClick={() => { setSelected(metric.key); setHovered(null); setOpenInfo(null); }}>
             <span><i style={{ backgroundColor: metric.color }} />{metric.label}</span>
             <strong>{valid ? formatNumber(latest.value, metric.decimals) : "—"}<small>{metric.unit}</small></strong>
-            <small>{valid ? `${old ? "Korábbi · " : "Mérés · "}${measuredTime.format(new Date(timestamp))}` : "Nincs mérés"}</small>
+            <small>{valid ? `${old ? "Korábbi · " : isIndoor ? "Jelentve · " : "Mérés · "}${measuredTime.format(new Date(timestamp))}` : isIndoor ? "Nincs termosztátjelentés" : "Nincs mérés"}</small>
             <small className={`personal-sensor__trend${trend ? "" : " is-unavailable"}`} aria-label={trendLabel} title={trend ? `Összehasonlított mérések: ${safeTime(trend.from)} – ${safeTime(trend.to)} (bolgár idő).` : undefined}>{trendText}</small>
           </button>
           <button type="button" className="personal-sensor__metric-info" aria-label={`${metric.label} magyarázata`} aria-expanded={openInfo === metric.key} aria-controls={openInfo === metric.key ? infoId : undefined} onClick={() => setOpenInfo(openInfo === metric.key ? null : metric.key)}>i</button>
@@ -184,7 +206,7 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
         </div>;
       })}
     </div>
-    <div className="personal-sensor__chart-head"><div><h3>{visible.length === 2 ? "Szálló por" : visible[0].label} alakulása</h3><span>{period === "month" ? "Napi átlag · sáv: mért minimum–maximum" : chart.resolution === "sample" ? "10 perces idősávok utolsó mérése" : chart.resolution === "hour" ? "Óránkénti átlag" : "Napi átlag"}</span></div><div className="personal-sensor__legend">{visible.map((metric) => <span key={metric.key}><i style={{ backgroundColor: metric.color }} />{metric.label}</span>)}</div></div>
+    <div className="personal-sensor__chart-head"><div><h3>{isParticulate ? "Szálló por" : compareTemperature ? "Kinti és benti hőmérséklet" : visible[0].label} alakulása</h3><span>{period === "month" ? "Napi átlag · sáv: mért minimum–maximum" : chart.resolution === "sample" ? "10 perces idősávok utolsó mérése" : chart.resolution === "hour" ? "Óránkénti átlag" : "Napi átlag"}</span></div><div className="personal-sensor__legend">{visible.map((metric) => <span key={metric.key}><i style={{ backgroundColor: metric.color }} />{metric.label}</span>)}</div></div>
     {!hasMeasurements ? <div className="personal-sensor__empty atlas-chart">Erre az időszakra nincs mért adat.</div> : <div ref={chartRef} className="personal-sensor__chart atlas-chart">
       <div className="personal-sensor__readout">{active ? <>
         <strong>{chart.resolution === "day" ? fullDate.format(new Date(active.timestamp)) : `Idősáv kezdete: ${safeTime(active.timestamp)}`}</strong>
@@ -199,7 +221,8 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
         {period === "month" && <AtlasHatch id={hatchId} />}
         <AtlasPlotFrame left={left} top={top} right={width - right} bottom={bottom} columns={columns} />
         {[0, .5, 1].map((ratio) => { const value = minimum + (maximum - minimum) * ratio; return <g key={ratio}><line x1={left} x2={width - right} y1={y(value)} y2={y(value)} className="personal-sensor__grid" /><text x={left - 12} y={y(value) + 4} textAnchor="end" className="personal-sensor__axis">{formatNumber(value, 1)}</text></g>; })}
-        {visible.map(({ key, color }) => observationSegments(chart.data, (point) => point[key], chart.gapMs).map((segment, index) => {
+        {visible.map(({ key, color }) => observationSegments(plotFor(key).data, (point) => point[key],
+          key === "indoorTemperature" && chart.resolution === "sample" ? 30 * 60_000 : chart.gapMs).map((segment, index) => {
           const range = segment[0].point.ranges?.[key];
           const firstX = x(segment[0].point.timestamp);
           const polygon = (edge: "min" | "max", entries: typeof segment) => entries.map(({ point, value }) => `${x(point.timestamp)},${y(point.ranges?.[key]?.[edge] ?? value)}`).join(" ");
@@ -261,6 +284,7 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
         </div>
       </details>
     </section>}
+    {compareTemperature && <p className="personal-sensor__footnote">Benti forrás: Smart Life / Tuya. A grafikon a rögzített jelentésekből épül fel. Lekérdezés: {safeTime(thermostat?.checkedAt)} · bolgár idő.</p>}
     <p className="personal-sensor__footnote">Forrás: <a href={data?.sourceUrl ?? "https://sensor.community/"} target="_blank" rel="noreferrer">Madavi{data?.sensorId ? ` · ${data.sensorId}` : ""}</a>. A Sensor.Community érzékelő saját mérései; a légnyomás nem tengerszintre átszámított. {chart.resolution !== "sample" && "Az átlagok a rendelkezésre álló mintákból készülnek. "}Az adathiányokat nem kötjük össze. {data?.points.length ? `Az első tárolt idősáv: ${safeTime(data.points[0].timestamp)}. ` : ""}Lekérdezés: {safeTime(data?.checkedAt)} · bolgár idő.</p>
   </article>;
 }

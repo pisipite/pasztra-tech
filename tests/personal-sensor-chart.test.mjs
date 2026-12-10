@@ -13,7 +13,7 @@ async function moduleUrl(path, replacements) {
 const timeUrl = new URL("../shared/timeZone.mjs", import.meta.url).href;
 const dateUrl = await moduleUrl("../src/dateUtils.ts", { "./timeZone": timeUrl });
 const sensorUrl = await moduleUrl("../src/blocks/personal-sensor/sensorData.ts", { "../../timeZone": timeUrl, "../../dateUtils": dateUrl });
-const { sensorChartData, recentSensorTrend } = await import(sensorUrl);
+const { sensorChartData, recentSensorTrend, thermostatSensorPoints, temperatureChartReadout } = await import(sensorUrl);
 const points = [
   { timestamp: "2026-10-30T10:00:00Z", pm25: 0, temperature: 0, pressure: 1000 },
   { timestamp: "2026-10-30T10:10:00Z", pm25: 6, temperature: 2 },
@@ -78,4 +78,22 @@ test("monthly ranges use Bulgarian calendar boundaries and skip future observati
     ["2026-10-14T21:00:00.000Z", -1, { temperature: { min: -1, max: -1 } }],
     ["2026-10-15T21:00:00.000Z", 1.5, { temperature: { min: 0, max: 3 }, humidity: { min: 55, max: 55 } }],
   ]);
+});
+
+test("outdoor and indoor data use a common display time without filling the other source's gaps", () => {
+  const indoors = thermostatSensorPoints([
+    { timestamp: "2026-10-30T10:01:30Z", value: 9.3 },
+    { timestamp: "2026-10-30T10:08:00Z", value: 9.7 },
+    { timestamp: "2026-10-30T11:03:00Z", value: 0 },
+    { timestamp: "2026-10-30T13:03:00Z", value: 50 },
+  ], now);
+  assert.equal(indoors.length, 2);
+  assert.equal(indoors[0].timestamp, "2026-10-30T10:00:00.000Z");
+  assert.equal(indoors[0].observedAt.indoorTemperature, "2026-10-30T10:08:00Z");
+  const show = (rows, period) => sensorChartData(rows, period, anchor, "", "", now).data;
+  const day = temperatureChartReadout(show(points, "day"), show(indoors, "day"));
+  assert.deepEqual(day.map((row) => [row.temperature, row.indoorTemperature]), [[0, 9.7], [2, undefined], [undefined, 0]]);
+  const month = temperatureChartReadout(show(points, "month"), show(indoors, "month"));
+  assert.deepEqual(month[0].ranges.temperature, { min: 0, max: 2 });
+  assert.deepEqual(month[0].ranges.indoorTemperature, { min: 0, max: 9.7 });
 });

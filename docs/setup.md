@@ -21,12 +21,17 @@ A **Settings → Secrets and variables → Actions → Secrets** részen hozd l�
 | `ERM_ZAPAD_ITN` | Nem kötelező: 12 jegyű ügyfélszám a személyre szabott tervezettáramszünet-figyeléshez |
 | `ERM_ZAPAD_POD` | Nem kötelező: 16 jegyű mérési pont azonosító; ha ezt megadod, ezt használja az ITN helyett |
 | `GEMINI_API_KEY` | Nem kötelező: Google AI Studio API-kulcs a kiválasztott bolgár hírcím és ajánló magyar fordításához |
+| `TUYA_CLIENT_ID` | Nem kötelező: a Tuya felhőprojekt **Access ID / Client ID** értéke |
+| `TUYA_CLIENT_SECRET` | Nem kötelező: ugyanannak a projektnek az **Access Secret / Client Secret** értéke |
+| `TUYA_DEVICE_ID` | Nem kötelező: a Smart Life-ból hozzákapcsolt termosztát **Device ID** értéke |
 
 A Govee API-kulcsot a Govee Home alkalmazásban lehet igényelni. A kulcsot soha ne írd fájlba vagy commitba.
 
 Az ERM Zapad-azonosítók közül elég az egyiket megadni. Ezek sem kerülnek a publikus adatfájlba: az oldal csak akkor kap riasztási kártyát, ha a szolgáltató valóban tervezett kimaradást jelez.
 
 A Gemini-kulcsot a **Google AI Studio → API Keys** oldalon készítsd el, és kizárólag GitHub Secretként add meg. Az ingyenes csomaghoz nem szükséges számlázási fiók. A fordítás csak akkor indul el, amikor valaki megnyomja egy hírdoboz **Magyarra** gombját; a böngésző ilyenkor a mentett GitHub frissítési tokennel célzott Actions-futást kér, de magát a Gemini-kulcsot soha nem kapja meg. A korábbi fordításokat a rendszer újrahasználja. Kulcs nélkül vagy átmeneti API-hiba esetén az eredeti bolgár szöveg marad látható.
+
+A Smart Life termosztát bekapcsolásához mindhárom `TUYA_*` értéket add meg Secretként. A felhőprojektnek hozzá kell férnie a csatlakoztatott eszköz tulajdonságainak lekérdezéséhez. A Central Europe végpont, a `temp_current` mező és a tízes osztó már be van állítva. Helyben a három értéket a szerverfolyamat környezeti változójaként lehet megadni, `VITE_` előtag nélkül. A gyűjtő csak olvas; nem módosít termosztátbeállításokat. A nyilvános Pages oldalra a hőmérsékletértékek és a hozzájuk tartozó időpontok kerülnek ki, az eszközazonosító, a kulcsok és a token nem. Az előzmény az első sikeres lekérdezéstől gyűlik.
 
 ## 3. Nem titkos változók
 

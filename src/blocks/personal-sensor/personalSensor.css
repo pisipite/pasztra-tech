@@ -24,7 +24,8 @@
 .personal-sensor__twins li > span { display: block; }
 .personal-sensor__twins li:first-child { color: var(--text-primary); }
 @media (max-width: 700px) { .personal-sensor__twins .personal-sensor__highlight-content { position: static; box-shadow: none; border: 0; width: auto; } }
-.personal-sensor__metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.personal-sensor__metrics { display: grid; grid-template-columns: repeat(var(--personal-metric-columns, 5), minmax(0, 1fr)); gap: 8px; }
+.personal-sensor__metrics.has-thermostat { --personal-metric-columns: 6; }
 .personal-sensor__metric { position: relative; min-width: 0; border: 1px solid var(--surface-border); border-radius: 8px; color: var(--text-primary); background: var(--surface-inset); }
 .personal-sensor__metric.is-selected { border-color: var(--personal-pressure); box-shadow: inset 0 -3px var(--personal-pressure); }
 .personal-sensor__metric.is-info-open { z-index: 12; }
@@ -42,7 +43,7 @@
 .personal-sensor__info-panel { position: absolute; z-index: 15; top: calc(100% + 7px); left: 0; width: min(260px, calc(100vw - 56px)); padding: 14px; border: 1px solid var(--surface-border); border-radius: 8px; color: var(--text-primary); background: var(--surface-card); box-shadow: 0 8px 24px #0003; font: 500 12px/1.5 "Manrope", sans-serif; }
 .personal-sensor__info-panel strong { font-weight: 700; }
 .personal-sensor__info-panel p { margin: 7px 0 0; }
-.personal-sensor__metric:nth-child(5) .personal-sensor__info-panel { right: 0; left: auto; }
+.personal-sensor__metric:last-child .personal-sensor__info-panel { right: 0; left: auto; }
 .personal-sensor__chart-head { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin: 30px 0 8px; }
 .personal-sensor__chart-head h3 { margin: 0 0 5px; font: 600 23px "Oswald", sans-serif; }
 .personal-sensor__chart-head > div > span, .personal-sensor__readout { color: var(--text-secondary); font-size: 12px; }
@@ -83,6 +84,6 @@
 .personal-sensor__reference-content a { color: var(--text-primary); text-underline-offset: 3px; }
 .personal-sensor__footnote { margin: 14px 0 0; color: var(--text-secondary); font-size: 11px; line-height: 1.6; }
 .personal-sensor__footnote a { color: var(--text-primary); text-underline-offset: 3px; }
-@media (max-width: 1050px) { .personal-sensor__metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); } .personal-sensor__metric:nth-child(5) .personal-sensor__info-panel { right: auto; left: 0; } .personal-sensor__metric:nth-child(3n) .personal-sensor__info-panel { right: 0; left: auto; } }
+@media (max-width: 1050px) { .personal-sensor__metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); } .personal-sensor__metric:last-child .personal-sensor__info-panel { right: auto; left: 0; } .personal-sensor__metric:nth-child(3n) .personal-sensor__info-panel { right: 0; left: auto; } }
 @media (max-width: 700px) { .personal-sensor__axis { font-size: 18px; } }
 @media (max-width: 620px) { .personal-sensor__metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .personal-sensor__metric-select { padding: 13px; } .personal-sensor__metric:nth-child(3n) .personal-sensor__info-panel { right: auto; left: 0; } .personal-sensor__metric:nth-child(2n) .personal-sensor__info-panel { right: 0; left: auto; } .personal-sensor__chart svg { min-height: 160px; } .personal-sensor__reference-reading, .personal-sensor__reference-limit { padding: 12px 10px; } .personal-sensor__reference-summary strong { font-size: 16px; overflow-wrap: anywhere; } .personal-sensor__limits { font-size: 11px; } .personal-sensor__limits th, .personal-sensor__limits td { padding: 7px 5px; } }
