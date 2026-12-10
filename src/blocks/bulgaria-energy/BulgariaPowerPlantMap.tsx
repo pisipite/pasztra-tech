@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { AtlasPlotFrame } from "../../components/AtlasPlot";
 import { ENERGY_SOURCE_COLORS } from "../../config/energyColors";
 import { periodLabel, timestampInPeriod } from "../../dateUtils";
 import { dateKey as sofiaDateKey, parseLocalDateTime } from "../../timeZone";
@@ -80,9 +81,15 @@ function formatEnergy(value: number) {
 function Sparkline({ values, color }: { values: number[]; color: string }) {
   const width = 280;
   const height = 76;
+  const left = 9, right = width - 9, top = 7, bottom = height - 7;
   const maximum = Math.max(1, ...values);
-  const points = values.map((value, index) => `${index / Math.max(values.length - 1, 1) * width},${height - value / maximum * (height - 10) - 5}`).join(" ");
-  return <svg className="plant-map-sparkline" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="A kiválasztott erőmű napi termelési profilja"><line x1="0" x2={width} y1={height - 5} y2={height - 5} /><polyline points={points} style={{ stroke: color }} /></svg>;
+  const points = values.map((value, index) => `${left + index / Math.max(values.length - 1, 1) * (right - left)},${bottom - value / maximum * (bottom - top)}`).join(" ");
+  return <div className="atlas-chart">
+    <svg className="plant-map-sparkline" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="A kiválasztott erőmű napi termelési profilja" style={{ color }}>
+      <AtlasPlotFrame left={left} right={right} top={top} bottom={bottom} columns={[width / 4, width / 2, width * .75]} rows={[height / 2]} />
+      <polyline points={points} />
+    </svg>
+  </div>;
 }
 
 function PlantRanking({ plants, onSelect }: { plants: PlantSummary[]; onSelect: (plantId: string) => void }) {

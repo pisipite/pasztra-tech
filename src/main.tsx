@@ -32,6 +32,7 @@ import { useActiveSection } from "./useActiveSection";
 import "./styles.css";
 import "./theme.css";
 import "./design-system.css";
+import "./atlas-chart.css";
 
 const connectionStaleMs = 45 * 60 * 1000;
 const recoveryAfterMs = 40 * 60 * 1000;

@@ -1,0 +1,178 @@
+/* Atlas-style paper, ink and rules. Only plots opting into .atlas-chart
+   are framed; the rest of the dashboard keeps its own surfaces and palettes. */
+:root {
+  --atlas-paper: #f5e8ce;
+  --atlas-paper-lit: #fbf2df;
+  --atlas-paper-edge: #ead9b8;
+  --atlas-frame: #99806a;
+  --atlas-frame-faint: #9c806353;
+  --atlas-rule: #69554089;
+  --atlas-grid: #7e63432d;
+  --atlas-ink: #362c23;
+  --atlas-label: #62513e;
+  --atlas-hatch: #5f492c;
+  --atlas-shadow: #4331181c;
+  --atlas-serif: Georgia, "Times New Roman", serif;
+  --atlas-ochre: #946019;
+  --atlas-green: #38644d;
+  --atlas-slate: #3e6081;
+  --atlas-plum: #765370;
+  --atlas-clay: #a14936;
+  --atlas-teal: #316d6e;
+}
+
+:root[data-theme="dark"] {
+  --atlas-paper: #282924;
+  --atlas-paper-lit: #31312a;
+  --atlas-paper-edge: #20231f;
+  --atlas-frame: #8d7b62;
+  --atlas-frame-faint: #e6c79942;
+  --atlas-rule: #e0c49a91;
+  --atlas-grid: #e0c49a32;
+  --atlas-ink: #f5e4c9;
+  --atlas-label: #dac9ae;
+  --atlas-hatch: #f4dfb8;
+  --atlas-shadow: #090a0855;
+  --atlas-ochre: #edbd6d;
+  --atlas-green: #9bc0a1;
+  --atlas-slate: #9fbfdc;
+  --atlas-plum: #c5a5cc;
+  --atlas-clay: #efaa8d;
+  --atlas-teal: #97cdca;
+}
+
+:root .atlas-chart {
+  min-width: 0;
+  border: 1px solid var(--atlas-frame);
+  border-radius: 3px;
+  background-color: var(--atlas-paper);
+  background-image: url("./assets/chart-paper-grain.svg"), radial-gradient(ellipse at 42% 34%, var(--atlas-paper-lit) 8%, var(--atlas-paper) 72%, var(--atlas-paper-edge) 100%);
+  background-blend-mode: soft-light, normal;
+  box-shadow: inset 0 0 0 3px var(--atlas-paper), inset 0 0 0 4px var(--atlas-frame-faint), 0 2px 6px var(--atlas-shadow);
+  color: var(--atlas-ink);
+}
+.atlas-chart:is(.energy-chart, .forecast-chart, .bulgaria-mix__chart):has(svg),
+.atlas-chart:is(.energy-chart, .forecast-chart, .personal-sensor__chart) svg {
+  min-height: 0;
+}
+.atlas-chart.forecast-chart svg { height: auto; }
+
+.atlas-plot, .atlas-area { pointer-events: none; }
+.atlas-plot__border, .atlas-plot__axes, .atlas-plot__hatch {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+.atlas-plot__rule, .atlas-plot__border {
+  stroke: var(--atlas-grid);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.atlas-plot__axes {
+  stroke: var(--atlas-rule);
+  stroke-width: 1;
+}
+.atlas-plot__hatch {
+  stroke: var(--atlas-hatch);
+  stroke-width: .55;
+}
+.atlas-area--wash .atlas-area__ink { opacity: .20; }
+.atlas-area--solid .atlas-area__ink { opacity: .76; }
+.atlas-area__texture { opacity: .23; }
+
+.atlas-chart :is(.energy-gridline, .forecast-gridline, .personal-sensor__grid, .mix-gridline) {
+  stroke: var(--atlas-grid);
+  stroke-dasharray: none;
+  vector-effect: non-scaling-stroke;
+}
+.atlas-chart .energy-zero { stroke: var(--atlas-rule); vector-effect: non-scaling-stroke; }
+.atlas-chart :is(.energy-axis-label, .energy-x-label, .energy-axis-title, .forecast-axis-label, .forecast-x-label, .forecast-axis-title, .personal-sensor__axis, .mix-axis, .atlas-chart__label) {
+  fill: var(--atlas-label);
+  font: 14px var(--atlas-serif);
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: 0;
+}
+.atlas-chart :is(.energy-axis-title, .forecast-axis-title, .mix-axis__title) {
+  fill: var(--atlas-ink);
+  font: 700 13px var(--atlas-serif);
+  letter-spacing: .035em;
+  text-transform: none;
+}
+.atlas-chart .atlas-chart__label { font-size: 15px; }
+.atlas-chart :is(.hover-line, .forecast-hover, .mix-hover-line, .personal-sensor__cursor) {
+  stroke: var(--atlas-rule);
+  pointer-events: none;
+}
+.atlas-chart .mix-load-line { stroke: var(--atlas-ink); }
+.atlas-chart .mix-load-halo { stroke: var(--atlas-paper-lit); stroke-width: 5; }
+
+:root .forecast-legend i.actual { background: var(--atlas-green); }
+:root .forecast-legend i.expected { border-color: var(--atlas-ochre); }
+.atlas-chart .forecast-line--expected { stroke: var(--atlas-ochre); }
+.atlas-chart .forecast-line--actual { stroke: var(--atlas-green); }
+.atlas-chart .forecast-marker { fill: var(--atlas-ochre); stroke: var(--atlas-paper-lit); }
+
+.atlas-chart :is(.chart-tooltip, .forecast-tooltip, .bulgaria-mix__tooltip) {
+  border-color: var(--atlas-frame);
+  border-radius: 3px;
+  background: var(--atlas-paper-lit);
+  color: var(--atlas-ink);
+  box-shadow: 2px 3px 0 var(--atlas-shadow);
+  font-family: var(--atlas-serif);
+  backdrop-filter: none;
+}
+.atlas-chart :is(.chart-tooltip, .forecast-tooltip, .bulgaria-mix__tooltip) span {
+  color: var(--atlas-label);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.atlas-chart :is(.chart-tooltip, .forecast-tooltip, .bulgaria-mix__tooltip) b { color: var(--atlas-ink); }
+.atlas-chart .personal-sensor__readout {
+  min-height: 2.5rem;
+  padding: .5rem .85rem;
+  border-bottom: 1px solid var(--atlas-grid);
+  color: var(--atlas-label);
+}
+.atlas-chart .personal-sensor__readout strong { color: var(--atlas-ink); }
+.atlas-chart .personal-sensor__plot--compact .personal-sensor__axis { font-size: 12px; }
+.atlas-chart .chart-empty { color: var(--atlas-label); }
+.atlas-chart.personal-sensor__empty { border-style: solid; color: var(--atlas-label); }
+
+.atlas-chart.planner-timeline-wrap .planner-timeline {
+  background: transparent;
+  border-color: var(--atlas-rule);
+}
+.planner-timeline__rules {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: calc(100% - 25px);
+  pointer-events: none;
+}
+.atlas-chart .planner-solar-profile i {
+  background: color-mix(in srgb, var(--atlas-ochre) 28%, transparent);
+  border-color: color-mix(in srgb, var(--atlas-ochre) 45%, transparent);
+}
+.atlas-chart .planner-battery-profile polyline { stroke: var(--atlas-green); stroke-width: 2; }
+.atlas-chart .planner-battery-profile polyline.planner-baseline { stroke: var(--atlas-clay); stroke-width: 1.8; }
+.atlas-chart .planner-battery-reserve { border-color: var(--atlas-rule); }
+.atlas-chart .planner-hours { background: var(--atlas-paper); }
+.atlas-chart .planner-hours span { color: var(--atlas-label); font: 12px var(--atlas-serif); }
+.atlas-chart .planner-key { color: var(--atlas-label); font-size: 12px; }
+.atlas-chart .planner-key .solar { background: var(--atlas-ochre); }
+.atlas-chart .planner-key .battery:not(.baseline) { background: var(--atlas-green); }
+.atlas-chart .planner-key .battery.baseline {
+  height: 0;
+  border-top: 2px dashed var(--atlas-clay);
+  border-radius: 0;
+  background: none;
+}
+.atlas-chart .plant-map-sparkline { margin: 0; }
+.atlas-chart .plant-map-sparkline polyline {
+  stroke: color-mix(in srgb, currentColor, var(--atlas-ink) 35%);
+  stroke-width: 2;
+}
+
+@media (max-width: 480px) {
+  .atlas-chart .personal-sensor__readout { min-height: 3.75rem; }
+}

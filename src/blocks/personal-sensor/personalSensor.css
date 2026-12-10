@@ -1,5 +1,4 @@
-:root { --personal-pm25: #b95530; --personal-pm10: #9a720f; --personal-humidity: #247995; --personal-pressure: #24765e; }
-:root[data-theme="dark"] { --personal-pm25: #ff9d6e; --personal-pm10: #f2bf58; --personal-humidity: #82cce2; --personal-pressure: #85cdb1; }
+.personal-sensor { --personal-pm25: var(--atlas-clay); --personal-pm10: var(--atlas-ochre); --personal-humidity: var(--atlas-slate); --personal-pressure: var(--atlas-green); }
 .personal-sensor { margin: 0 0 var(--section-space); padding: var(--panel-space); border: 1px solid var(--surface-border); border-radius: var(--panel-radius); color: var(--text-primary); background: var(--surface-card); box-shadow: var(--panel-shadow); }
 .personal-sensor__status { display: flex; align-items: center; gap: 7px; margin: 8px 0 0; color: var(--text-secondary); }
 .personal-sensor__status > span { width: 8px; height: 8px; border-radius: 50%; background: #a29b89; }

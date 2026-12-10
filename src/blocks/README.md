@@ -18,6 +18,11 @@ helyi segédfüggvényeit és mintaadatait ugyanabban a mappában kell tartani.
 A navigáció és a karbantartói blokklista a `src/config/pageBlocks.ts` fájlban
 található. A blokkok publikus exportjait a `src/blocks/index.ts` gyűjti össze.
 
+A vonal- és területdiagramok papírhatása a `src/atlas-chart.css` fájlban
+állítható. Az `AtlasPlotFrame` rácsvonalait a blokkok saját tengelyeikhez
+igazítják; az `AtlasHatch` és az `AtlasArea` az eredeti adatfelületre rajzolja
+a nyomdai satírt.
+
 Az adatforrás-végpontokat nem a komponensekben kell átírni. A szerveroldali
 forrásjegyzék a `scripts/data-sources/` mappában, a böngésző által betöltött
 publikus adatfájlok nevei a `src/config/dataFiles.ts` fájlban vannak. A

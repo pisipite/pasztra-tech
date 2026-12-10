@@ -1,4 +1,5 @@
-import { useMemo, useState, type MouseEvent } from "react";
+import { useId, useMemo, useState, type MouseEvent } from "react";
+import { AtlasArea, AtlasHatch, AtlasPlotFrame } from "../../components/AtlasPlot";
 import { dateFromInput, dateInputValue, DAY_MS, isCurrentPeriod, periodLabel, timestampInPeriod } from "../../dateUtils";
 import { householdSummary } from "./householdSummary";
 import { latestObservation, observedPoints, observationSegments } from "../../observationQuality";
@@ -38,7 +39,7 @@ const series: { key: MixSeriesKey; label: string; color: string; renewable?: boo
 
 const mixKeys = series.map((item) => item.key);
 const generationKeys = series.filter((item) => item.key !== "imports").map((item) => item.key);
-const loadColor = "var(--series-load)";
+const loadColor = "var(--atlas-ink)";
 const compactNumber = new Intl.NumberFormat("hu-HU", { maximumFractionDigits: 1 });
 const hourFormatter = dateTimeFormatter({ hour: "2-digit", minute: "2-digit" });
 const dayFormatter = dateTimeFormatter({ month: "short", day: "numeric" });
@@ -129,6 +130,7 @@ function axisLabel(point: BulgariaEnergyMixPoint, period: PeriodKey, customStart
 }
 
 export function BulgariaEnergyMix({ data, householdFallback = [] }: Props) {
+  const hatchId = useId();
   const selection = usePeriodSelection();
   const { period, anchor, customStart, customEnd } = selection;
   const [hiddenSeries, setHiddenSeries] = useState<Set<MixSeriesKey>>(() => new Set());
@@ -173,7 +175,7 @@ export function BulgariaEnergyMix({ data, householdFallback = [] }: Props) {
 
   const width = 1000;
   const height = 320;
-  const margin = { top: 20, right: 20, bottom: 48, left: 64 };
+  const margin = { top: 32, right: 20, bottom: 48, left: 64 };
   const plotWidth = width - margin.left - margin.right;
   const plotHeight = height - margin.top - margin.bottom;
   const x = (index: number) => period === "day"
@@ -193,7 +195,10 @@ export function BulgariaEnergyMix({ data, householdFallback = [] }: Props) {
   const y = (value: number) => margin.top + (1 - value / upper) * plotHeight;
   const tickValues = Array.from({ length: 5 }, (_, index) => upper - index * upper / 4);
   const tickStep = Math.max(1, Math.ceil(points.length / 8));
-  const dayTicks = makeDayTicks(effectiveAnchor);
+  const axisTicks: { x: number; label: string; align: "start" | "middle" | "end" }[] = period === "day"
+    ? makeDayTicks(effectiveAnchor).map((tick) => ({ x: margin.left + tick.ratio * plotWidth, label: tick.label, align: tick.ratio === 0 ? "start" : tick.ratio === 1 ? "end" : "middle" }))
+    : points.flatMap((point, index) => index % tickStep === 0 || index === points.length - 1
+      ? [{ x: x(index), label: axisLabel(point, period, customStart, customEnd), align: index === 0 ? "start" : index === points.length - 1 ? "end" : "middle" }] : []);
   const mixSegments = observationSegments(points, (point) => point.load,
     period === "day" ? data.resolutionMinutes * 60_000 * 1.5 : period === "year" ? 32 * DAY_MS : 36 * 3_600_000);
   const active = hovered === null ? undefined : points[hovered];
@@ -212,10 +217,11 @@ export function BulgariaEnergyMix({ data, householdFallback = [] }: Props) {
     return { ...definition, value: supplyTotal ? home.grid * item.value / supplyTotal : 0 };
   });
 
-  const onChartMove = (event: MouseEvent<HTMLDivElement>) => {
+  const onChartMove = (event: MouseEvent<SVGSVGElement>) => {
     if (!points.length) return;
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const cursorX = Math.max(0, Math.min(width, (event.clientX - bounds.left) / bounds.width * width));
+    const transform = event.currentTarget.getScreenCTM();
+    if (!transform) return;
+    const cursorX = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse()).x;
     const closest = points.reduce((best, _point, index) => Math.abs(x(index) - cursorX) < Math.abs(x(best) - cursorX) ? index : best, 0);
     if (period === "day" && Math.abs(x(closest) - cursorX) > plotWidth / 48) setHovered(null);
     else setHovered(closest);
@@ -289,20 +295,23 @@ export function BulgariaEnergyMix({ data, householdFallback = [] }: Props) {
 
         <section className="bulgaria-mix__history" aria-label="A bolgár energiamix alakulása">
           <div className="bulgaria-mix__chart-head"><strong>Termelési mix alakulása</strong><span>{period === "day" ? "óránként" : period === "year" ? "havi átlag" : "napi átlag"}</span></div>
-          <div className="bulgaria-mix__chart" onMouseMove={onChartMove} onMouseLeave={() => setHovered(null)}>
+          <div className="bulgaria-mix__chart atlas-chart">
             {points.length ? <>
-              <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Rétegezett területdiagram, ${periodLabel(period, effectiveAnchor, customStart, customEnd)}`}>
+              <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Rétegezett területdiagram, ${periodLabel(period, effectiveAnchor, customStart, customEnd)}`} onMouseMove={onChartMove} onMouseLeave={() => setHovered(null)}>
+                <AtlasHatch id={hatchId} />
+                <AtlasPlotFrame left={margin.left} top={margin.top} right={width - margin.right} bottom={height - margin.bottom} columns={axisTicks.map((tick) => tick.x)} />
                 {tickValues.map((value) => <g key={value}><line className="mix-gridline" x1={margin.left} x2={width - margin.right} y1={y(value)} y2={y(value)} /><text className="mix-axis" x={margin.left - 10} y={y(value) + 4} textAnchor="end">{compactNumber.format(value / powerDivisor)}</text></g>)}
-                <text className="mix-axis mix-axis__title" x={margin.left} y={13}>{powerUnit}</text>
+                <text className="mix-axis mix-axis__title" x={margin.left} y={20}>{powerUnit}</text>
                 {areaSeries.flatMap((item) => mixSegments.map((segment, key) => {
                   const upperPoints = segment.map(({ index }) => `${x(index)},${y(item.upper[index])}`);
                   const lowerPoints = [...segment].reverse().map(({ index }) => `${x(index)},${y(item.lower[index])}`);
-                  return <polygon key={`${item.key}-${key}`} points={[...upperPoints, ...lowerPoints].join(" ")} fill={item.color} opacity=".9" />;
+                  return <AtlasArea key={`${item.key}-${key}`} shape={{ points: [...upperPoints, ...lowerPoints].join(" ") }} color={item.color} hatchId={hatchId} tone="solid" />;
                 }))}
-                {showConsumption && mixSegments.map((segment, key) => <polyline key={key} className="mix-load-line" points={segment.map(({ point, index }) => `${x(index)},${y(point.load)}`).join(" ")} />)}
-                {period === "day"
-                  ? dayTicks.map((tick) => <text key={tick.label} className="mix-axis" x={margin.left + tick.ratio * plotWidth} y={height - 14} textAnchor={tick.ratio === 0 ? "start" : tick.ratio === 1 ? "end" : "middle"}>{tick.label}</text>)
-                  : points.map((point, index) => (index % tickStep === 0 || index === points.length - 1) && <text key={point.timestamp} className="mix-axis" x={x(index)} y={height - 14} textAnchor={index === 0 ? "start" : index === points.length - 1 ? "end" : "middle"}>{axisLabel(point, period, customStart, customEnd)}</text>)}
+                {showConsumption && mixSegments.map((segment, key) => {
+                  const line = segment.map(({ point, index }) => `${x(index)},${y(point.load)}`).join(" ");
+                  return <g key={key}><polyline className="mix-load-line mix-load-halo" points={line} aria-hidden="true" /><polyline className="mix-load-line" points={line} /></g>;
+                })}
+                {axisTicks.map((tick) => <text key={tick.x} className="mix-axis" x={tick.x} y={height - 14} textAnchor={tick.align}>{tick.label}</text>)}
                 {hovered !== null && <line className="mix-hover-line" x1={x(hovered)} x2={x(hovered)} y1={margin.top} y2={height - margin.bottom} />}
               </svg>
               {active && <div className="bulgaria-mix__tooltip"><strong>{fullTimeFormatter.format(new Date(active.timestamp))}</strong>{visibleSeries.map((item) => <span key={item.key}><i style={{ background: item.color }} />{item.label}<b>{formatPower(active[item.key], powerUnit)}</b></span>)}{showConsumption && <span><i className="mix-legend-line" style={{ borderColor: loadColor }} />Fogyasztás<b>{formatPower(active.load, powerUnit)}</b></span>}</div>}

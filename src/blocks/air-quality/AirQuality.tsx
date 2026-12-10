@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { BackToTop } from "../../components/BackToTop";
+import { AtlasPlotFrame } from "../../components/AtlasPlot";
 import { DATA_FILES } from "../../config/dataFiles";
 import { dataFileUrl } from "../../dashboardApi";
 import { dateFromInput, dateInputValue, endOfWeek, isCurrentPeriod, periodLabel, startOfWeek, timestampInPeriod } from "../../dateUtils";
@@ -194,20 +195,20 @@ export function AirQuality({ endpoint, enabled, refreshSeconds }: { endpoint: st
           {selected.value === null ? <p>Nincs mérési adat a kijelölt időszakra. A hiányzó érték nem jelent tiszta levegőt.</p> : <p>{selected.stations.length} mérőállomás átlaga. Az állomások azonos súllyal szerepelnek.</p>}
           <section className="air-quality__trend" aria-label={`${selected.name} ${pollutantLabel} időbeli alakulása`}>
             <h4>Romlik vagy javul?</h4>
-            {trend.points.length ? <svg viewBox="0 0 350 122" role="img" aria-label={`${pollutantLabel} időszaki trend; ${trend.points.length} megfigyelt idősáv`}>
-              <line x1="35" x2="315" y1="92" y2="92" stroke="currentColor" opacity=".5" />
+            {trend.points.length ? <div className="atlas-chart"><svg viewBox="0 0 350 122" role="img" aria-label={`${pollutantLabel} időszaki trend; ${trend.points.length} megfigyelt idősáv`}>
+              <AtlasPlotFrame left={35} right={315} top={21} bottom={92} columns={[105, 175, 245]} rows={[45, 69]} />
               {trendSegments.slice(1).map((segment, index) => {
                 const previous = trendSegments[index].at(-1)!;
                 const next = segment[0];
-                return <line key={`gap-${index}`} x1={trendX(previous.point.timestamp)} y1={trendY(previous.value)} x2={trendX(next.point.timestamp)} y2={trendY(next.value)} stroke="#f1c76d" strokeWidth="1.8" strokeDasharray="5 5" opacity=".7" vectorEffect="non-scaling-stroke"><title>Mérési hézag; a szaggatott szakasz nem mért érték.</title></line>;
+                return <line key={`gap-${index}`} x1={trendX(previous.point.timestamp)} y1={trendY(previous.value)} x2={trendX(next.point.timestamp)} y2={trendY(next.value)} stroke="var(--atlas-clay)" strokeWidth="1.8" strokeDasharray="5 5" opacity=".7" vectorEffect="non-scaling-stroke"><title>Mérési hézag; a szaggatott szakasz nem mért érték.</title></line>;
               })}
               {trendSegments.map((segment, index) => <g key={index}>
-                <polyline points={segment.map(({ point, value }) => `${trendX(point.timestamp)},${trendY(value)}`).join(" ")} fill="none" stroke="#f1c76d" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
-                {segment.length === 1 && <circle cx={trendX(segment[0].point.timestamp)} cy={trendY(segment[0].value)} r="3" fill="#f1c76d" />}
+                <polyline points={segment.map(({ point, value }) => `${trendX(point.timestamp)},${trendY(value)}`).join(" ")} fill="none" stroke="var(--atlas-clay)" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                {segment.length === 1 && <circle cx={trendX(segment[0].point.timestamp)} cy={trendY(segment[0].value)} r="3" fill="var(--atlas-clay)" />}
               </g>)}
-              <text x="35" y="114" fill="currentColor" fontSize="11">{periodLabel(period, anchor, customStart, customEnd)}</text>
-              <text x="315" y="14" fill="currentColor" fontSize="11" textAnchor="end">µg/m³</text>
-            </svg> : <p>Nincs megfigyelt idősáv ehhez a településhez.</p>}
+              <text x="35" y="113" className="atlas-chart__label">{periodLabel(period, anchor, customStart, customEnd)}</text>
+              <text x="315" y="16" className="atlas-chart__label" textAnchor="end">µg/m³</text>
+            </svg></div> : <p>Nincs megfigyelt idősáv ehhez a településhez.</p>}
             <small>{trend.sensorCount} hozzárendelt mérő · {number.format(trend.sampleCount)} érvényes minta · becsült lefedettség: {trend.coveragePct === undefined ? "nem számítható" : `${number.format(trend.coveragePct)}%`}.</small>
             <small>A pontok a rendelkezésre álló mérők idősávátlagai; a szaggatott szakaszok mérési hézagokat kötnek át, nem mért értékek. A hiányzó idősávok nem kapnak nulla értéket. A lefedettség becslése a {data?.samplingIntervalMinutes ?? 20} perces névleges mintaközt feltételezi.</small>
           </section>

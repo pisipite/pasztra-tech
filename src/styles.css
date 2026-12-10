@@ -483,7 +483,6 @@ html { scroll-behavior: smooth; }
 .plant-map-detail__profile { margin: 25px 0 19px; }
 .plant-map-detail__profile > b { font: 600 10px "Oswald", Impact, sans-serif; letter-spacing: .08em; text-transform: uppercase; }
 .plant-map-sparkline { display: block; width: 100%; height: 82px; margin-top: 8px; overflow: visible; }
-.plant-map-sparkline line { stroke: rgba(248,234,198,.24); stroke-dasharray: 3 5; }
 .plant-map-sparkline polyline { fill: none; stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .plant-map-detail dl { display: grid; gap: 9px; margin: auto 0 0; }
 .plant-map-detail dl div { display: flex; justify-content: space-between; gap: 12px; padding-top: 8px; border-top: 1px solid rgba(248,234,198,.18); }

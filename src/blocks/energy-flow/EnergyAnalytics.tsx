@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { smoothPath } from "../../chartUtils";
+import { AtlasArea, AtlasHatch, AtlasPlotFrame } from "../../components/AtlasPlot";
 import { dateInputValue, isCurrentPeriod, periodLabel, timestampInPeriod } from "../../dateUtils";
 import { dateKey, dateTimeFormatter, dayFraction, dayTicks } from "../../timeZone";
 import { connectedSampleGap, latestObservation, observedPoints, observationSegments } from "../../observationQuality";
@@ -39,9 +40,15 @@ const colors = {
   batteryCharge: ENERGY_SOURCE_COLORS.batteryCharge,
   batteryDischarge: ENERGY_SOURCE_COLORS.battery,
   load: "var(--series-load)",
-  batterySoc: "var(--series-battery-soc)",
   temperature: "var(--series-temperature)",
   humidity: "var(--series-humidity)",
+};
+const lineInk = {
+  pv: "var(--atlas-green)",
+  grid: "var(--atlas-slate)",
+  battery: "var(--atlas-plum)",
+  load: "var(--atlas-ink)",
+  batterySoc: "var(--atlas-teal)",
 };
 
 const shortDayFormatter = dateTimeFormatter({ month: "short", day: "numeric" });
@@ -104,6 +111,7 @@ function batteryFlowLabel(value: number) {
 }
 
 export function EnergyAnalytics({ data, period, anchor, customStart, customEnd, onPeriodChange, onStep, onCustomChange }: Props) {
+  const hatchId = useId();
   const [energyView, setEnergyView] = useState<"balance" | "sources">("balance");
   const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
   const [hovered, setHovered] = useState<number | null>(null);
@@ -121,15 +129,15 @@ export function EnergyAnalytics({ data, period, anchor, customStart, customEnd, 
   const width = 1000;
   const height = 330;
   const rightMargin = 28;
-  const margin = { top: 24, right: rightMargin, bottom: 46, left: 64 };
+  const margin = { top: isLine ? 34 : 24, right: rightMargin, bottom: 46, left: 64 };
   const plotWidth = width - margin.left - margin.right;
   const plotHeight = height - margin.top - margin.bottom;
   const bucketWidth = plotWidth / Math.max(points.length, 1);
   const seriesDefinitions = isLine ? [
-    { key: "pv", label: "PV", color: colors.pv, value: (point: EnergyChartPoint) => point.pv },
-    { key: "grid", label: "Hálózat", color: colors.grid, value: gridNetValue, groupStart: true },
-    { key: "battery", label: "Akkumulátor", color: colors.battery, value: batteryNetValue, groupStart: true },
-    { key: "load", label: "Fogyasztás", color: colors.load, value: (point: EnergyChartPoint) => point.load },
+    { key: "pv", label: "PV", color: lineInk.pv, value: (point: EnergyChartPoint) => point.pv },
+    { key: "grid", label: "Hálózat", color: lineInk.grid, value: gridNetValue, groupStart: true },
+    { key: "battery", label: "Akkumulátor", color: lineInk.battery, value: batteryNetValue, groupStart: true },
+    { key: "load", label: "Fogyasztás", color: lineInk.load, value: (point: EnergyChartPoint) => point.load },
   ] : stacked ? [
     { key: "gridPurchase", label: "Hálózat", color: colors.grid, value: (point: EnergyChartPoint) => { const h = householdSummary([point], false); return h.hasBreakdown ? h.grid : undefined; } },
     { key: "directPv", label: "Közvetlen PV", color: colors.pv, value: (point: EnergyChartPoint) => { const h = householdSummary([point], false); return h.hasBreakdown ? h.directPv : undefined; } },
@@ -169,6 +177,8 @@ export function EnergyAnalytics({ data, period, anchor, customStart, customEnd, 
   const socTop = height + 12, socHeight = 78;
   const totalHeight = showBatterySoc ? socTop + socHeight + 32 : height;
   const socY = (value: number) => socTop + (1 - value / 100) * socHeight;
+  const clockTicks = isLine ? dayTicks(anchor) : [];
+  const columns = clockTicks.map(({ ratio }) => margin.left + ratio * plotWidth);
   const tickStep = points.length <= 12 ? 1 : Math.max(1, Math.ceil(points.length / 10));
   const active = hovered === null ? null : points[hovered];
   const activeGrid = active ? gridNetValue(active) : undefined;
@@ -210,24 +220,26 @@ export function EnergyAnalytics({ data, period, anchor, customStart, customEnd, 
       </div>}
       <div className="chart-legend" aria-label="Jelmagyarázat">
         {availableSeries.map((series) => <button type="button" key={series.key} className={isEnergySeriesVisible(series.key) ? "" : "is-hidden"} aria-pressed={isEnergySeriesVisible(series.key)} onClick={() => toggleEnergySeries(series.key)}><i style={{ background: series.color }} />{series.label}</button>)}
-        {hasBatterySoc && <button type="button" className={showBatterySoc ? "" : "is-hidden"} aria-pressed={showBatterySoc} onClick={() => toggleEnergySeries("batterySoc")}><i style={{ background: colors.batterySoc }} />Akkutöltöttség · külön sáv</button>}
+        {hasBatterySoc && <button type="button" className={showBatterySoc ? "" : "is-hidden"} aria-pressed={showBatterySoc} onClick={() => toggleEnergySeries("batterySoc")}><i style={{ background: lineInk.batterySoc }} />Akkutöltöttség · külön sáv</button>}
       </div>
-      <div className="energy-chart" onMouseLeave={() => setHovered(null)}>
+      <div className={isLine ? "energy-chart atlas-chart" : "energy-chart"} onMouseLeave={() => setHovered(null)}>
         {points.length ? (
           <>
             <svg viewBox={`0 0 ${width} ${totalHeight}`} role="img" aria-label={`${isLine ? "Folyamatos" : "Oszlopos"} energiagrafikon, ${periodLabel(period, anchor, customStart, customEnd)}`}>
-              <defs>
-                <linearGradient id="pv-area" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={colors.pv} stopOpacity=".34" /><stop offset="100%" stopColor={colors.pv} stopOpacity=".02" /></linearGradient>
-              </defs>
+              {isLine && <><AtlasHatch id={hatchId} /><AtlasPlotFrame left={margin.left} top={margin.top} right={width - margin.right} bottom={height - margin.bottom} columns={columns} /></>}
               {gridLines.map((value) => <g key={value}><line className="energy-gridline" x1={margin.left} x2={width - margin.right} y1={y(value)} y2={y(value)} /><text className="energy-axis-label" x={margin.left - 12} y={y(value) + 4} textAnchor="end">{formatAxisValue(value, energyStep)}</text></g>)}
               <line className="energy-zero" x1={margin.left} x2={width - margin.right} y1={zeroY} y2={zeroY} />
-              <text className="energy-axis-title" x={margin.left} y={14}>{isLine ? "Teljesítmény (kW)" : "Energia (kWh)"}</text>
+              <text className="energy-axis-title" x={margin.left} y={isLine ? 21 : 14}>{isLine ? "Teljesítmény (kW)" : "Energia (kWh)"}</text>
 
               {hovered !== null && !isLine && <rect className="hover-band" x={bucketLeft(hovered)} y={margin.top} width={bucketWidth} height={plotHeight} />}
 
               {isLine ? lineSeries.map((series) => <g key={series.key}>{pathsFor(series.value, y).map((coords, segmentIndex) => {
                 const path = smoothPath(coords);
-                return <g key={segmentIndex}>{series.key === "pv" && coords.length > 1 && <path d={`${path} L${coords.at(-1)?.x},${zeroY} L${coords[0]?.x},${zeroY} Z`} fill="url(#pv-area)" />}<path d={path} fill="none" stroke={series.color} strokeWidth="2.4" vectorEffect="non-scaling-stroke" />{coords.length === 1 && <circle cx={coords[0].x} cy={coords[0].y} r="2.5" fill={series.color} />}</g>;
+                return <g key={segmentIndex}>
+                  {series.key === "pv" && coords.length > 1 && <AtlasArea shape={{ d: `${path} L${coords.at(-1)?.x},${zeroY} L${coords[0].x},${zeroY} Z` }} color={series.color} hatchId={hatchId} />}
+                  <path d={path} fill="none" stroke={series.color} strokeWidth="2.25" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+                  {coords.length === 1 && <circle cx={coords[0].x} cy={coords[0].y} r="2.5" fill={series.color} />}
+                </g>;
               })}</g>) : points.map((point, index) => {
                 const groupWidth = Math.min(92, bucketWidth * .72);
                 if (stacked && !sources[index].hasBreakdown) return <text key={index} x={bucketCenter(index)} y={zeroY - 6} textAnchor="middle" className="energy-axis-label"><title>Hiányos vagy becsült forrásbontás</title>–</text>;
@@ -244,11 +256,12 @@ export function EnergyAnalytics({ data, period, anchor, customStart, customEnd, 
 
               {showBatterySoc && <g aria-label="Akkutöltöttség 0–100%">
                 <text x={margin.left} y={socTop - 8} className="energy-axis-title">Akkutöltöttség (%)</text>
+                <AtlasPlotFrame left={margin.left} top={socTop} right={width - margin.right} bottom={socTop + socHeight} columns={columns} />
                 {[0, 50, 100].map((value) => <g key={value}><line className="energy-gridline" x1={margin.left} x2={width - margin.right} y1={socY(value)} y2={socY(value)} /><text className="energy-axis-label" x={margin.left - 12} y={socY(value) + 4} textAnchor="end">{value}%</text></g>)}
-                {pathsFor((point) => Number.isFinite(point.batterySoc) && point.batterySoc! >= 0 && point.batterySoc! <= 100 ? point.batterySoc : undefined, socY).map((coords, index) => <g key={index}><path d={smoothPath(coords)} fill="none" stroke={colors.batterySoc} strokeWidth="2.2" vectorEffect="non-scaling-stroke" />{coords.length === 1 && <circle cx={coords[0].x} cy={coords[0].y} r="3" fill={colors.batterySoc} />}</g>)}
+                {pathsFor((point) => Number.isFinite(point.batterySoc) && point.batterySoc! >= 0 && point.batterySoc! <= 100 ? point.batterySoc : undefined, socY).map((coords, index) => <g key={index}><path d={smoothPath(coords)} fill="none" stroke={lineInk.batterySoc} strokeWidth="2.2" vectorEffect="non-scaling-stroke" />{coords.length === 1 && <circle cx={coords[0].x} cy={coords[0].y} r="3" fill={lineInk.batterySoc} />}</g>)}
               </g>}
 
-              {isLine && dayTicks(anchor).map((tick) => <text key={tick.label} className="energy-x-label" x={margin.left + tick.ratio * plotWidth} y={totalHeight - 12} textAnchor={tick.ratio === 0 ? "start" : tick.ratio === 1 ? "end" : "middle"}>{tick.label}</text>)}
+              {clockTicks.map((tick, index) => <text key={tick.label} className="energy-x-label" x={columns[index]} y={totalHeight - 12} textAnchor={tick.ratio === 0 ? "start" : tick.ratio === 1 ? "end" : "middle"}>{tick.label}</text>)}
               {points.map((point, index) => (
                 <g key={`tick-${point.label}-${index}`}>
                   {!isLine && (index % tickStep === 0 || index === points.length - 1) && <text className="energy-x-label" x={pointX(index)} y={height - 16} textAnchor="middle">{axisPointLabel(point, period)}</text>}

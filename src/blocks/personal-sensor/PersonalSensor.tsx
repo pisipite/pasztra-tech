@@ -1,4 +1,5 @@
-import { Fragment, useCallback, useEffect, useMemo, useState, type PointerEvent } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type PointerEvent } from "react";
+import { AtlasArea, AtlasHatch, AtlasPlotFrame } from "../../components/AtlasPlot";
 import { BackToTop } from "../../components/BackToTop";
 import { DATA_FILES } from "../../config/dataFiles";
 import { dataFileUrl, fetchFreshJson } from "../../dashboardApi";
@@ -40,6 +41,7 @@ const safeTime = (value?: string | null) => value && Number.isFinite(Date.parse(
 type Props = { endpoint: string; loading: boolean; refreshLabel: string; onRefresh: () => void };
 
 export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: Props) {
+  const hatchId = useId();
   const selection = usePeriodSelection();
   const { period, anchor, customStart, customEnd } = selection;
   const [data, setData] = useState<PersonalSensorData | null>(null);
@@ -49,6 +51,8 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [clock, setClock] = useState(Date.now());
+  const [viewWidth, setViewWidth] = useState(1000);
+  const chartRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     try {
@@ -93,7 +97,20 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
     const range = point.ranges?.[key], value = point[key];
     return range ? [range.min, range.max] : value === undefined ? [] : [value];
   }));
-  const width = 1000, height = 285, left = 64, right = 24, top = 24, bottom = 224;
+  const hasMeasurements = amounts.length > 0;
+  useEffect(() => {
+    const surface = chartRef.current;
+    if (!hasMeasurements || !surface) return;
+    // Fit the SVG coordinates to the paper on narrow screens so the text is
+    // drawn at a readable size instead of scaling a desktop plot down.
+    const observer = new ResizeObserver(() => setViewWidth(Math.max(260, Math.min(1000, surface.clientWidth))));
+    observer.observe(surface);
+    return () => observer.disconnect();
+  }, [hasMeasurements]);
+  const compactPlot = viewWidth < 580;
+  const width = viewWidth, height = compactPlot ? 221 : 285;
+  const left = selected === "pressure" ? (compactPlot ? 50 : 64) : (compactPlot ? 38 : 64);
+  const right = compactPlot ? 12 : 24, top = compactPlot ? 19 : 27, bottom = height - 57;
   const span = Math.max(1, chart.end - chart.start);
   const x = (timestamp: string) => left + (Date.parse(timestamp) - chart.start) / span * (width - left - right);
   const low = amounts.length ? Math.min(...amounts) : 0, high = amounts.length ? Math.max(...amounts) : 1;
@@ -108,10 +125,15 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
     if (!transform) return;
     const cursor = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse()).x;
     const index = chart.data.reduce((best, point, index) => Math.abs(x(point.timestamp) - cursor) < Math.abs(x(chart.data[best].timestamp) - cursor) ? index : best, 0);
-    setHovered(Math.abs(x(chart.data[index].timestamp) - cursor) < 18 ? index : null);
+    setHovered(Math.abs(x(chart.data[index].timestamp) - cursor) < (width - left - right) * .02 ? index : null);
   };
-  const ticks = period === "day" ? dayTicks(anchor).map((tick) => ({ ratio: tick.ratio, label: tick.label }))
-    : Array.from({ length: 5 }, (_, index) => ({ ratio: index / 4, label: shortDate.format(new Date(chart.start + span * index / 4 - (index === 4 ? 1 : 0))) }));
+  const dateIntervals = compactPlot ? 3 : 4;
+  const ticks = period === "day" ? dayTicks(anchor).filter((_, index, all) => !compactPlot || index % 2 === 0 || index === all.length - 1)
+    : Array.from({ length: dateIntervals + 1 }, (_, index) => {
+      const ratio = index / dateIntervals;
+      return { ratio, label: shortDate.format(new Date(chart.start + span * ratio - (ratio === 1 ? 1 : 0))) };
+    });
+  const columns = ticks.map(({ ratio }) => left + ratio * (width - left - right));
   const lastUpdate = data?.updatedAt && Number.isFinite(Date.parse(data.updatedAt)) ? Date.parse(data.updatedAt) : NaN;
   const fresh = Number.isFinite(lastUpdate) && clock - lastUpdate <= 30 * 60_000 && clock >= lastUpdate;
   const isParticulate = selected === "pm25" || selected === "pm10";
@@ -163,7 +185,7 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
       })}
     </div>
     <div className="personal-sensor__chart-head"><div><h3>{visible.length === 2 ? "Szálló por" : visible[0].label} alakulása</h3><span>{period === "month" ? "Napi átlag · sáv: mért minimum–maximum" : chart.resolution === "sample" ? "10 perces idősávok utolsó mérése" : chart.resolution === "hour" ? "Óránkénti átlag" : "Napi átlag"}</span></div><div className="personal-sensor__legend">{visible.map((metric) => <span key={metric.key}><i style={{ backgroundColor: metric.color }} />{metric.label}</span>)}</div></div>
-    {!amounts.length ? <div className="personal-sensor__empty">Erre az időszakra nincs mért adat.</div> : <div className="personal-sensor__chart">
+    {!hasMeasurements ? <div className="personal-sensor__empty atlas-chart">Erre az időszakra nincs mért adat.</div> : <div ref={chartRef} className="personal-sensor__chart atlas-chart">
       <div className="personal-sensor__readout">{active ? <>
         <strong>{chart.resolution === "day" ? fullDate.format(new Date(active.timestamp)) : `Idősáv kezdete: ${safeTime(active.timestamp)}`}</strong>
         {visible.map(({ key, label, unit }) => {
@@ -173,7 +195,9 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
             : `${formatNumber(value, 1)} ${unit}`}</span>;
         })}
       </> : <span>Mutass vagy érints az ábrára a részletekért.</span>}</div>
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${visible.map((metric) => metric.label).join(" és ")} időbeli alakulása; az adathiányok üresek`} onPointerMove={pointerMove} onPointerDown={pointerMove} onPointerLeave={() => setHovered(null)}>
+      <svg className={compactPlot ? "personal-sensor__plot--compact" : undefined} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${visible.map((metric) => metric.label).join(" és ")} időbeli alakulása; az adathiányok üresek`} onPointerMove={pointerMove} onPointerDown={pointerMove} onPointerLeave={() => setHovered(null)}>
+        {period === "month" && <AtlasHatch id={hatchId} />}
+        <AtlasPlotFrame left={left} top={top} right={width - right} bottom={bottom} columns={columns} />
         {[0, .5, 1].map((ratio) => { const value = minimum + (maximum - minimum) * ratio; return <g key={ratio}><line x1={left} x2={width - right} y1={y(value)} y2={y(value)} className="personal-sensor__grid" /><text x={left - 12} y={y(value) + 4} textAnchor="end" className="personal-sensor__axis">{formatNumber(value, 1)}</text></g>; })}
         {visible.map(({ key, color }) => observationSegments(chart.data, (point) => point[key], chart.gapMs).map((segment, index) => {
           const range = segment[0].point.ranges?.[key];
@@ -181,7 +205,7 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
           const polygon = (edge: "min" | "max", entries: typeof segment) => entries.map(({ point, value }) => `${x(point.timestamp)},${y(point.ranges?.[key]?.[edge] ?? value)}`).join(" ");
           return <g key={`${key}-${index}`}>
             {range && (segment.length > 1
-              ? <polygon points={`${polygon("max", segment)} ${polygon("min", [...segment].reverse())}`} fill={color} opacity=".17" />
+              ? <AtlasArea shape={{ points: `${polygon("max", segment)} ${polygon("min", [...segment].reverse())}` }} color={color} hatchId={hatchId} />
               : <line x1={firstX} x2={firstX} y1={y(range.min)} y2={y(range.max)} stroke={color} strokeWidth="5" opacity=".25" vectorEffect="non-scaling-stroke" />)}
             {segment.length > 1
               ? <polyline points={segment.map(({ point, value }) => `${x(point.timestamp)},${y(value)}`).join(" ")} fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
@@ -189,8 +213,8 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
           </g>;
         }))}
         {active && <line x1={x(active.timestamp)} x2={x(active.timestamp)} y1={top} y2={bottom} className="personal-sensor__cursor" />}
-        {ticks.map((tick, index) => <text key={index} x={left + tick.ratio * (width - left - right)} y={height - 21} textAnchor={index === 0 ? "start" : index === ticks.length - 1 ? "end" : "middle"} className="personal-sensor__axis">{tick.label}</text>)}
-        <text x={left} y={height - 3} className="personal-sensor__axis">{visible[0].unit} · bolgár idő</text>
+        {ticks.map((tick, index) => <text key={index} x={columns[index]} y={bottom + 25} textAnchor={index === 0 ? "start" : index === ticks.length - 1 ? "end" : "middle"} className="personal-sensor__axis">{tick.label}</text>)}
+        <text x={left} y={height - 9} className="personal-sensor__axis">{visible[0].unit} · bolgár idő</text>
       </svg>
     </div>}
     {isParticulate && <section className="personal-sensor__reference" aria-label="Szálló por napi átlagai és viszonyítási értékei">

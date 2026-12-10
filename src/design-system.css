@@ -51,7 +51,7 @@
 :root .intro__shade { background: linear-gradient(90deg, #072b33b8, #072b3320 64%, transparent), linear-gradient(0deg, #071b2460, transparent 60%); }
 :root[data-theme="dark"] .intro__shade { background: linear-gradient(90deg, #071b248f, transparent 65%), linear-gradient(0deg, #071b2470, transparent 60%); }
 
-/* A single panel rhythm; no decorative tape, offset shadows or patterned charts. */
+/* A single panel rhythm; paper treatments are scoped to opt-in plots. */
 :root :is(.energy-analysis, .forecast-card, .climate-card, .personal-sensor, .planner-card, .sun-horizon-card, .air-quality, .regional-transport, .energy-news, .bulgaria-mix) {
   margin: 0 0 var(--section-space); padding: var(--panel-space);
   border: 1px solid var(--surface-border); border-radius: var(--panel-radius);

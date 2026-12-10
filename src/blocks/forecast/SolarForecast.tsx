@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { smoothPath } from "../../chartUtils";
+import { AtlasArea, AtlasHatch, AtlasPlotFrame } from "../../components/AtlasPlot";
 import { BackToTop } from "../../components/BackToTop";
 import { formatFixedNumber, formatTime } from "../../formatUtils";
 import { dateKey, dayFraction, dayTicks, parseLocalDateTime } from "../../timeZone";
@@ -26,6 +27,7 @@ function ForecastSource({ demo = false }: { demo?: boolean }) {
 }
 
 export function SolarForecast({ data }: Props) {
+  const hatchId = useId();
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [hovered, setHovered] = useState<number | null>(null);
   const [baseLoad, setBaseLoad] = useState(.25);
@@ -49,13 +51,14 @@ export function SolarForecast({ data }: Props) {
   const today = selectedDay.date === dateKey(clock);
   const width = 1000;
   const height = 300;
-  const margin = { top: 25, right: 26, bottom: 42, left: 58 };
+  const margin = { top: 34, right: 26, bottom: 42, left: 58 };
   const plotWidth = width - margin.left - margin.right;
   const plotHeight = height - margin.top - margin.bottom;
   const maximum = Math.max(forecast.systemKwp, ...selectedDay.points.map((point) => point.expectedPowerKw), ...actual.map((point) => point.value).filter(Number.isFinite), 1);
   const x = (point: { label: string; timestamp?: string }) => margin.left + (point.timestamp ? dayFraction(point.timestamp) : timePosition(point.label)) * plotWidth;
   const y = (value: number) => margin.top + (1 - value / maximum) * plotHeight;
   const expectedCoords = selectedDay.points.map((point) => ({ x: x(point), y: y(point.expectedPowerKw) }));
+  const forecastPath = smoothPath(expectedCoords);
   const actualSegments = observationSegments(actual, (point) => point.value, 15 * 60_000);
   const daylightPoints = selectedDay.points.filter((point) => point.irradianceWm2 > 0);
   const averageCloud = daylightPoints.length ? daylightPoints.reduce((sum, point) => sum + point.cloudCoverPct, 0) / daylightPoints.length : 0;
@@ -64,6 +67,8 @@ export function SolarForecast({ data }: Props) {
   const peakIrradiance = Math.max(0, ...selectedDay.points.map((point) => point.irradianceWm2));
   const active: SolarForecastPoint | undefined = hovered === null ? undefined : selectedDay.points[hovered];
   const gridValues = [0, maximum / 2, maximum];
+  const clockTicks = dayTicks(parseLocalDateTime(selectedDay.date));
+  const columns = clockTicks.map(({ ratio }) => margin.left + ratio * plotWidth);
 
   return (
     <article className="forecast-card card" id="elojelzes">
@@ -98,15 +103,16 @@ export function SolarForecast({ data }: Props) {
         <span><i className="expected" />Időjárás alapján várható</span>
       </div>
 
-      <div className="forecast-chart" onMouseLeave={() => setHovered(null)}>
+      <div className="forecast-chart atlas-chart" onMouseLeave={() => setHovered(null)}>
         <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${selectedDay.label}: ${formatFixedNumber(selectedDay.expectedKwh, 1)} kilowattóra várható termelés`}>
-          <defs><linearGradient id="forecast-area" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#d8902f" stopOpacity=".22" /><stop offset="100%" stopColor="#d8902f" stopOpacity=".02" /></linearGradient></defs>
+          <AtlasHatch id={hatchId} />
+          <AtlasPlotFrame left={margin.left} top={margin.top} right={width - margin.right} bottom={height - margin.bottom} columns={columns} />
           {gridValues.map((value) => <g key={value}><line className="forecast-gridline" x1={margin.left} x2={width - margin.right} y1={y(value)} y2={y(value)} /><text className="forecast-axis-label" x={margin.left - 10} y={y(value) + 4} textAnchor="end">{formatFixedNumber(value, 1)}</text></g>)}
-          <text className="forecast-axis-title" x={margin.left} y={14}>Teljesítmény (kW)</text>
-          <path d={`${smoothPath(expectedCoords)} L${expectedCoords.at(-1)?.x},${y(0)} L${expectedCoords[0]?.x},${y(0)} Z`} fill="url(#forecast-area)" />
-          <path className="forecast-line forecast-line--expected" d={smoothPath(expectedCoords)} />
+          <text className="forecast-axis-title" x={margin.left} y={21}>Teljesítmény (kW)</text>
+          {expectedCoords.length > 1 && <AtlasArea shape={{ d: `${forecastPath} L${expectedCoords.at(-1)?.x},${y(0)} L${expectedCoords[0].x},${y(0)} Z` }} color="var(--atlas-ochre)" hatchId={hatchId} />}
+          <path className="forecast-line forecast-line--expected" d={forecastPath} />
           {actualSegments.map((segment, key) => <path key={key} className="forecast-line forecast-line--actual" d={smoothPath(segment.map(({ point, value }) => ({ x: x(point), y: y(value) })))} />)}
-          {dayTicks(parseLocalDateTime(selectedDay.date)).map((tick) => <text key={tick.label} className="forecast-x-label" x={margin.left + tick.ratio * plotWidth} y={height - 15} textAnchor="middle">{tick.label.slice(0, 2)}</text>)}
+          {clockTicks.map((tick, index) => <text key={tick.label} className="forecast-x-label" x={columns[index]} y={height - 15} textAnchor="middle">{tick.label.slice(0, 2)}</text>)}
           {selectedDay.points.map((point, index) => <g key={point.timestamp}>
             <rect className="forecast-hit" x={x(point) - plotWidth / (selectedDay.points.length * 2)} y={margin.top} width={plotWidth / selectedDay.points.length} height={plotHeight} onMouseEnter={() => setHovered(index)} />
           </g>)}

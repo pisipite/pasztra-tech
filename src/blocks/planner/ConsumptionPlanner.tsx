@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DashboardData, SolarForecast } from "../../types";
 import { BackToTop } from "../../components/BackToTop";
+import { AtlasPlotFrame } from "../../components/AtlasPlot";
 import { formatFixedNumber, formatNumber } from "../../formatUtils";
 import { addCalendarDays, dateKey, dateParts, dateTimeFormatter, dayTicks, parseLocalDateTime, startOfDay } from "../../timeZone";
 import { recentSoc } from "../../observationQuality";
@@ -240,6 +241,7 @@ export function ConsumptionPlanner({ data }: { data: DashboardData }) {
 
   const daySlots = slots.filter((slot) => slot.dayOffset === trial.dayOffset);
   const dayStart = startOfDay(parseLocalDateTime(forecast.days[trial.dayOffset].date));
+  const timelineTicks = dayTicks(dayStart);
   const dayMinutes = (addCalendarDays(dayStart, 1).getTime() - dayStart.getTime()) / 60_000;
   const elapsedMinutes = (timestamp: number) => (timestamp - dayStart.getTime()) / 60_000;
   const dayStartIndex = slots.findIndex((slot) => slot.dayOffset === trial.dayOffset);
@@ -338,8 +340,11 @@ export function ConsumptionPlanner({ data }: { data: DashboardData }) {
         </div>
       </div>
 
-      <section className="planner-timeline-wrap" aria-label={`${forecast.days[trial.dayOffset].label} fogyasztási idővonala`}>
+      <section className="planner-timeline-wrap atlas-chart" aria-label={`${forecast.days[trial.dayOffset].label} fogyasztási idővonala`}>
         <div ref={timelineRef} className={`planner-timeline planner-timeline--simple ${dragState ? "is-dragging" : ""}`}>
+          <svg className="planner-timeline__rules" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <AtlasPlotFrame left={0} right={100} top={0} bottom={100} columns={timelineTicks.map(({ ratio }) => ratio * 100)} />
+          </svg>
           <div className="planner-solar-profile" aria-hidden="true">
             {daySlots.map((slot) => <i key={slot.timestamp} style={{ left: `${elapsedMinutes(slot.timestamp) / dayMinutes * 100}%`, width: `${15 / dayMinutes * 100 + .1}%`, height: `${slot.expectedPowerKw / maximum * 100}%` }} />)}
           </div>
@@ -415,7 +420,7 @@ export function ConsumptionPlanner({ data }: { data: DashboardData }) {
               }}
             ><i aria-hidden="true" /></span></div>
           </>}
-          <div className="planner-hours" aria-hidden="true">{dayTicks(dayStart).map((tick) => <span key={tick.label} style={{ left: `${tick.ratio * 100}%` }}>{tick.label.slice(0, 2)}</span>)}</div>
+          <div className="planner-hours" aria-hidden="true">{timelineTicks.map((tick) => <span key={tick.label} style={{ left: `${tick.ratio * 100}%` }}>{tick.label.slice(0, 2)}</span>)}</div>
         </div>
         <div className="planner-key"><span><i className="solar" />PV-becslés, friss mérés esetén azzal pontosítva</span><span><i className="battery" />akku próbával · folytonos</span><span><i className="battery baseline" />akku próba nélkül · szaggatott</span><span>A blokk közepe mozgat, a csíkos jobb széle az időtartamot állítja.</span></div>
       </section>
