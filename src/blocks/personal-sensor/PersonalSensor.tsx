@@ -110,6 +110,12 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
   const visible = isParticulate ? metricCards.slice(0, 2) : metricCards.filter((metric) =>
     compareTemperature ? (metric.key === "temperature" || metric.key === "indoorTemperature") : metric.key === metricKey);
   const plotFor = (key: SensorMetric) => key === "indoorTemperature" ? indoorChart : chart;
+  const series = visible.map(({ key, color }) => {
+    const { data: points, gapMs, resolution } = plotFor(key);
+    const maxGap = key === "indoorTemperature" && resolution === "sample" ? 30 * 60_000 : gapMs;
+    return { key, color, segments: observationSegments(points, (point) => point[key], maxGap) };
+  });
+  const hasIndoorGaps = series.some(({ key, segments }) => key === "indoorTemperature" && segments.length > 1);
   const hoverPoints = useMemo(() => compareTemperature ? temperatureChartReadout(chart.data, indoorChart.data) : chart.data,
     [compareTemperature, chart.data, indoorChart.data]);
   const indoorTrend = thermostat?.status === "ok" ? recentSensorTrend(indoorPoints, "indoorTemperature", thermostatLatest, clock) : null;
@@ -217,24 +223,31 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
             : `${formatNumber(value, 1)} ${unit}`}</span>;
         })}
       </> : <span>Mutass vagy érints az ábrára a részletekért.</span>}</div>
-      <svg className={compactPlot ? "personal-sensor__plot--compact" : undefined} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${visible.map((metric) => metric.label).join(" és ")} időbeli alakulása; az adathiányok üresek`} onPointerMove={pointerMove} onPointerDown={pointerMove} onPointerLeave={() => setHovered(null)}>
+      <svg className={compactPlot ? "personal-sensor__plot--compact" : undefined} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${visible.map((metric) => metric.label).join(" és ")} időbeli alakulása; ${hasIndoorGaps ? "a szaggatott benti szakaszok mérési hézagok" : "az adathiányok üresek"}`} onPointerMove={pointerMove} onPointerDown={pointerMove} onPointerLeave={() => setHovered(null)}>
         {period === "month" && <AtlasHatch id={hatchId} />}
         <AtlasPlotFrame left={left} top={top} right={width - right} bottom={bottom} columns={columns} />
         {[0, .5, 1].map((ratio) => { const value = minimum + (maximum - minimum) * ratio; return <g key={ratio}><line x1={left} x2={width - right} y1={y(value)} y2={y(value)} className="personal-sensor__grid" /><text x={left - 12} y={y(value) + 4} textAnchor="end" className="personal-sensor__axis">{formatNumber(value, 1)}</text></g>; })}
-        {visible.map(({ key, color }) => observationSegments(plotFor(key).data, (point) => point[key],
-          key === "indoorTemperature" && chart.resolution === "sample" ? 30 * 60_000 : chart.gapMs).map((segment, index) => {
-          const range = segment[0].point.ranges?.[key];
-          const firstX = x(segment[0].point.timestamp);
-          const polygon = (edge: "min" | "max", entries: typeof segment) => entries.map(({ point, value }) => `${x(point.timestamp)},${y(point.ranges?.[key]?.[edge] ?? value)}`).join(" ");
-          return <g key={`${key}-${index}`}>
-            {range && (segment.length > 1
-              ? <AtlasArea shape={{ points: `${polygon("max", segment)} ${polygon("min", [...segment].reverse())}` }} color={color} hatchId={hatchId} />
-              : <line x1={firstX} x2={firstX} y1={y(range.min)} y2={y(range.max)} stroke={color} strokeWidth="5" opacity=".25" vectorEffect="non-scaling-stroke" />)}
-            {segment.length > 1
-              ? <polyline points={segment.map(({ point, value }) => `${x(point.timestamp)},${y(value)}`).join(" ")} fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-              : <circle cx={firstX} cy={y(segment[0].value)} r="4" fill={color} />}
-          </g>;
-        }))}
+        {series.map(({ key, color, segments }) => <Fragment key={key}>
+          {key === "indoorTemperature" && segments.slice(1).map(([next], index) => {
+            // Connect only existing endpoints. Hover, min–max bands and summaries
+            // continue to use measured data, with no samples added in the gaps.
+            const previous = segments[index].at(-1)!;
+            return <line key={`gap-${index}`} x1={x(previous.point.timestamp)} y1={y(previous.value)} x2={x(next.point.timestamp)} y2={y(next.value)} stroke={color} strokeWidth="2" strokeDasharray="5 4" opacity=".65" vectorEffect="non-scaling-stroke" aria-hidden="true" />;
+          })}
+          {segments.map((segment, index) => {
+            const range = segment[0].point.ranges?.[key];
+            const firstX = x(segment[0].point.timestamp);
+            const polygon = (edge: "min" | "max", entries: typeof segment) => entries.map(({ point, value }) => `${x(point.timestamp)},${y(point.ranges?.[key]?.[edge] ?? value)}`).join(" ");
+            return <g key={index}>
+              {range && (segment.length > 1
+                ? <AtlasArea shape={{ points: `${polygon("max", segment)} ${polygon("min", [...segment].reverse())}` }} color={color} hatchId={hatchId} />
+                : <line x1={firstX} x2={firstX} y1={y(range.min)} y2={y(range.max)} stroke={color} strokeWidth="5" opacity=".25" vectorEffect="non-scaling-stroke" />)}
+              {segment.length > 1
+                ? <polyline points={segment.map(({ point, value }) => `${x(point.timestamp)},${y(value)}`).join(" ")} fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+                : <circle cx={firstX} cy={y(segment[0].value)} r="4" fill={color} />}
+            </g>;
+          })}
+        </Fragment>)}
         {active && <line x1={x(active.timestamp)} x2={x(active.timestamp)} y1={top} y2={bottom} className="personal-sensor__cursor" />}
         {ticks.map((tick, index) => <text key={index} x={columns[index]} y={bottom + 25} textAnchor={index === 0 ? "start" : index === ticks.length - 1 ? "end" : "middle"} className="personal-sensor__axis">{tick.label}</text>)}
         <text x={left} y={height - 9} className="personal-sensor__axis">{visible[0].unit} · bolgár idő</text>
@@ -284,7 +297,7 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
         </div>
       </details>
     </section>}
-    {compareTemperature && <p className="personal-sensor__footnote">Benti forrás: Smart Life / Tuya. A grafikon a rögzített jelentésekből épül fel. Lekérdezés: {safeTime(thermostat?.checkedAt)} · bolgár idő.</p>}
-    <p className="personal-sensor__footnote">Forrás: <a href={data?.sourceUrl ?? "https://sensor.community/"} target="_blank" rel="noreferrer">Madavi{data?.sensorId ? ` · ${data.sensorId}` : ""}</a>. A Sensor.Community érzékelő saját mérései; a légnyomás nem tengerszintre átszámított. {chart.resolution !== "sample" && "Az átlagok a rendelkezésre álló mintákból készülnek. "}Az adathiányokat nem kötjük össze. {data?.points.length ? `Az első tárolt idősáv: ${safeTime(data.points[0].timestamp)}. ` : ""}Lekérdezés: {safeTime(data?.checkedAt)} · bolgár idő.</p>
+    {compareTemperature && <p className="personal-sensor__footnote">Benti forrás: Smart Life / Tuya. {hasIndoorGaps && "A szaggatott vonal két mérés közötti adathiányt jelöl. "}Lekérdezés: {safeTime(thermostat?.checkedAt)} · bolgár idő.</p>}
+    <p className="personal-sensor__footnote">Forrás: <a href={data?.sourceUrl ?? "https://sensor.community/"} target="_blank" rel="noreferrer">Madavi{data?.sensorId ? ` · ${data.sensorId}` : ""}</a>. A Sensor.Community érzékelő saját mérései; a légnyomás nem tengerszintre átszámított. {chart.resolution !== "sample" && "Az átlagok a rendelkezésre álló mintákból készülnek. "}{compareTemperature ? "A kinti adathiányok helye üres. " : "Az adathiányokat nem kötjük össze. "}{data?.points.length ? `Az első tárolt idősáv: ${safeTime(data.points[0].timestamp)}. ` : ""}Lekérdezés: {safeTime(data?.checkedAt)} · bolgár idő.</p>
   </article>;
 }
