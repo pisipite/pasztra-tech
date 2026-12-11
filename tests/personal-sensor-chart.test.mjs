@@ -11,9 +11,12 @@ async function moduleUrl(path, replacements) {
   return `data:text/javascript;base64,${Buffer.from(output).toString("base64")}`;
 }
 const timeUrl = new URL("../shared/timeZone.mjs", import.meta.url).href;
+const climateUrl = new URL("../shared/climateValidity.mjs", import.meta.url).href;
 const dateUrl = await moduleUrl("../src/dateUtils.ts", { "./timeZone": timeUrl });
-const sensorUrl = await moduleUrl("../src/blocks/personal-sensor/sensorData.ts", { "../../timeZone": timeUrl, "../../dateUtils": dateUrl });
-const { sensorChartData, recentSensorTrend, thermostatSensorPoints, temperatureChartReadout } = await import(sensorUrl);
+const sensorUrl = await moduleUrl("../src/blocks/personal-sensor/sensorData.ts", {
+  "../../timeZone": timeUrl, "../../dateUtils": dateUrl, "../../../shared/climateValidity.mjs": climateUrl,
+});
+const { sensorChartData, recentSensorTrend, thermostatSensorPoints, goveeSensorPoints, sensorChartReadout } = await import(sensorUrl);
 const points = [
   { timestamp: "2026-10-30T10:00:00Z", pm25: 0, temperature: 0, pressure: 1000 },
   { timestamp: "2026-10-30T10:10:00Z", pm25: 6, temperature: 2 },
@@ -91,9 +94,33 @@ test("outdoor and indoor data use a common display time without filling the othe
   assert.equal(indoors[0].timestamp, "2026-10-30T10:00:00.000Z");
   assert.equal(indoors[0].observedAt.indoorTemperature, "2026-10-30T10:08:00Z");
   const show = (rows, period) => sensorChartData(rows, period, anchor, "", "", now).data;
-  const day = temperatureChartReadout(show(points, "day"), show(indoors, "day"));
+  const readout = (period) => sensorChartReadout([
+    { key: "temperature", data: show(points, period) }, { key: "indoorTemperature", data: show(indoors, period) },
+  ]);
+  const day = readout("day");
   assert.deepEqual(day.map((row) => [row.temperature, row.indoorTemperature]), [[0, 9.7], [2, undefined], [undefined, 0]]);
-  const month = temperatureChartReadout(show(points, "month"), show(indoors, "month"));
+  const month = readout("month");
   assert.deepEqual(month[0].ranges.temperature, { min: 0, max: 2 });
   assert.deepEqual(month[0].ranges.indoorTemperature, { min: 0, max: 9.7 });
+});
+
+test("Govee temperatures and humidity share a chart with the right units, preserving each source's gaps", () => {
+  const govee = goveeSensorPoints([
+    { timestamp: "2026-10-30T10:05:00Z", temperature: 9.3, humidity: 63.6 },
+    { timestamp: "2026-10-30T10:09:00Z", temperature: 9.4, humidity: 64 },
+    { timestamp: "2026-10-30T11:05:00Z", temperature: 0, humidity: 65 },
+    { timestamp: "2026-10-30T12:05:00Z", temperature: 20, humidity: null },
+    { timestamp: "2026-10-30T13:05:00Z", temperature: 50, humidity: 70 },
+  ], now);
+  const show = (rows, period) => sensorChartData(rows, period, anchor, "", "", now).data;
+  const outdoorDay = show(points, "day");
+  const goveeDay = show(govee, "day");
+  assert.deepEqual(sensorChartReadout([
+    { key: "temperature", data: outdoorDay }, { key: "goveeTemperature", data: goveeDay },
+  ]).map((row) => [row.temperature, row.goveeTemperature, row.goveeHumidity]), [[0, 9.4, undefined], [2, undefined, undefined], [undefined, 0, undefined]]);
+  assert.deepEqual(sensorChartReadout([
+    { key: "humidity", data: outdoorDay }, { key: "goveeHumidity", data: goveeDay },
+  ]).map((row) => [row.humidity, row.goveeHumidity, row.goveeTemperature]), [[undefined, 64, undefined], [undefined, 65, undefined], [50, undefined, undefined]]);
+  const month = show(govee, "month");
+  assert.deepEqual(month[0].ranges, { goveeTemperature: { min: 0, max: 9.4 }, goveeHumidity: { min: 64, max: 65 } });
 });

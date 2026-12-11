@@ -1,40 +1,48 @@
 import { dateFromInput, endOfWeek, startOfWeek, timestampInPeriod } from "../../dateUtils";
 import { addCalendarDays, addCalendarMonths, dateKey, startOfDay } from "../../timeZone";
+import { isValidClimateValues } from "../../../shared/climateValidity.mjs";
 import type { PeriodKey } from "../../types";
-import type { SensorChartPoint, SensorMetric, SensorPoint, ThermostatReading } from "./types";
+import type { GoveeReading, SensorChartPoint, SensorMetric, SensorPoint, ThermostatReading } from "./types";
 
-const SENSOR_METRICS: SensorMetric[] = ["pm25", "pm10", "temperature", "humidity", "pressure", "indoorTemperature"];
+const SENSOR_METRICS: SensorMetric[] = ["pm25", "pm10", "temperature", "humidity", "pressure", "indoorTemperature", "goveeTemperature", "goveeHumidity"];
 
-/** Match the outdoor chart's ten-minute slots while retaining Tuya's actual
- * report time for the measurement and freshness labels. */
-export function thermostatSensorPoints(points: ThermostatReading[], now = Date.now()): SensorPoint[] {
-  const slots = new Map<number, SensorPoint>();
+function readingsInChartSlots<T extends { timestamp: string }>(points: T[], now: number, values: (point: T) => Omit<SensorPoint, "timestamp"> | null): SensorPoint[] {
+  const slots = new Map<number, { time: number; point: SensorPoint }>();
   const slotMs = 10 * 60_000;
   for (const point of points) {
     const time = Date.parse(point.timestamp);
-    if (!Number.isFinite(time) || time > now || !Number.isFinite(point.value)) continue;
+    if (!Number.isFinite(time) || time > now) continue;
     const slot = Math.floor(time / slotMs) * slotMs;
-    const previous = slots.get(slot)?.observedAt?.indoorTemperature;
-    if (!previous || time >= Date.parse(previous)) {
-      slots.set(slot, {
-        timestamp: new Date(slot).toISOString(),
-        indoorTemperature: point.value,
-        observedAt: { indoorTemperature: point.timestamp },
-      });
-    }
+    if (time < (slots.get(slot)?.time ?? -Infinity)) continue;
+    const reading = values(point);
+    if (reading) slots.set(slot, { time, point: { timestamp: new Date(slot).toISOString(), ...reading } });
   }
-  return [...slots.values()];
+  return [...slots.values()].map(({ point }) => point);
 }
 
-/** Only combine matching slots for the tooltip. The two line paths are drawn
- * from their own samples so that neither creates gaps in the other series. */
-export function temperatureChartReadout(outdoor: SensorChartPoint[], indoor: SensorChartPoint[]) {
-  const byTime = new Map(outdoor.filter(({ temperature }) => Number.isFinite(temperature)).map((point) => [point.timestamp, point]));
-  for (const point of indoor) if (Number.isFinite(point.indoorTemperature)) {
-    const sameSlot = byTime.get(point.timestamp);
-    byTime.set(point.timestamp, sameSlot
-      ? { ...sameSlot, ...point, ranges: { ...sameSlot.ranges, ...point.ranges } }
-      : point);
+export function thermostatSensorPoints(points: ThermostatReading[], now = Date.now()): SensorPoint[] {
+  return readingsInChartSlots(points, now, (point) => Number.isFinite(point.value) ? {
+    indoorTemperature: point.value, observedAt: { indoorTemperature: point.timestamp },
+  } : null);
+}
+
+export function goveeSensorPoints(points: GoveeReading[], now = Date.now()): SensorPoint[] {
+  return readingsInChartSlots(points, now, ({ temperature, humidity }) => isValidClimateValues(temperature, humidity) ? {
+    goveeTemperature: temperature, goveeHumidity: humidity,
+  } : null);
+}
+
+/** Align only the readout, not the line paths. A sample from one source
+ * cannot replace a missing value from another. */
+export function sensorChartReadout(series: { key: SensorMetric; data: SensorChartPoint[] }[]) {
+  const byTime = new Map<string, SensorChartPoint>();
+  for (const { key, data } of series) for (const point of data) {
+    const value = point[key];
+    if (typeof value !== "number" || !Number.isFinite(value)) continue;
+    const slot: SensorChartPoint = byTime.get(point.timestamp) ?? { timestamp: point.timestamp };
+    slot[key] = value;
+    if (point.ranges?.[key]) (slot.ranges ??= {})[key] = point.ranges[key];
+    byTime.set(point.timestamp, slot);
   }
   return [...byTime.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 }

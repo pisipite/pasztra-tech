@@ -9,7 +9,7 @@ import { observationSegments } from "../../observationQuality";
 import { dateParts, dateTimeFormatter, dayTicks } from "../../timeZone";
 import type { PeriodKey } from "../../types";
 import { usePeriodSelection } from "../../usePeriodSelection";
-import { recentSensorTrend, sensorChartData, temperatureChartReadout, thermostatSensorPoints } from "./sensorData";
+import { goveeSensorPoints, recentSensorTrend, sensorChartData, sensorChartReadout, thermostatSensorPoints } from "./sensorData";
 import { SensorClimateHighlights } from "./SensorClimateHighlights";
 import { lastDailyParticulate, PARTICULATE_LIMITS, PARTICULATE_SOURCES, pm10DailyLimit, pm10LimitForDay, WHO_PM25_DAILY_GUIDELINE } from "./particulateReference";
 import type { OutdoorSensorMetric, PersonalSensorData, SensorMetric } from "./types";
@@ -24,6 +24,13 @@ const METRICS: Metric<OutdoorSensorMetric>[] = [
   { key: "pressure", label: "Légnyomás", unit: "hPa", color: "var(--personal-pressure)", decimals: 1 },
 ];
 const THERMOSTAT_METRIC: Metric = { key: "indoorTemperature", label: "Benti hőmérséklet", unit: "°C", color: "var(--atlas-plum)", decimals: 1 };
+const GOVEE_TEMPERATURE: Metric = { key: "goveeTemperature", label: "Govee hőmérséklet", unit: "°C", color: "var(--atlas-teal)", decimals: 1 };
+const GOVEE_HUMIDITY: Metric = { key: "goveeHumidity", label: "Govee páratartalom", unit: "%", color: "var(--atlas-teal)", decimals: 1 };
+const metricGroup = (key: SensorMetric) => {
+  if (key === "pm25" || key === "pm10") return "particulate";
+  if (key === "indoorTemperature" || key === "goveeTemperature") return "temperature";
+  return key === "goveeHumidity" ? "humidity" : key;
+};
 const EXPLANATIONS: Record<SensorMetric, string> = {
   pm25: "A legfeljebb 2,5 mikrométeres lebegő részecskék tömege egy köbméter levegőben. A szenzor tájékoztató mérést ad, nem hatósági minősítést.",
   pm10: "A legfeljebb 10 mikrométeres lebegő részecskék tömege egy köbméter levegőben. Ebbe a PM2,5 részecskék is beletartoznak, ezért a két értéket nem kell összeadni.",
@@ -31,6 +38,8 @@ const EXPLANATIONS: Record<SensorMetric, string> = {
   humidity: "A levegő relatív páratartalma: azt mutatja, mennyire van közel a levegő a telítettséghez. A hőmérséklet változásával is módosulhat.",
   pressure: "A szenzor helyén mért légnyomás hektopascalban. Ez nem a tengerszintre átszámított időjárási érték.",
   indoorTemperature: "A Smart Life termosztát által jelentett hőmérséklet. Ez a mért érték, nem a beállított célhőmérséklet; az oldal nem vezérli a termosztátot.",
+  goveeTemperature: "A Govee mérő helyén mért levegő hőmérséklete. Az időpont azt mutatja, mikor kérdeztük le az értéket.",
+  goveeHumidity: "A Govee mérő helyén mért relatív páratartalom. Az eredmény a kültéri BME280 méréstől független.",
 };
 const PERIODS: Array<{ key: PeriodKey; label: string }> = [
   { key: "day", label: "Nap" }, { key: "week", label: "Hét" }, { key: "month", label: "Hónap" },
@@ -93,6 +102,11 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
   const thermostatLatest = thermostatReadings?.at(-1);
   const indoorPoints = useMemo(() => thermostatSensorPoints(thermostatReadings ?? [], clock), [thermostatReadings, clock]);
   const indoorChart = useMemo(() => sensorChartData(indoorPoints, period, anchor, customStart, customEnd, clock), [indoorPoints, period, anchor, customStart, customEnd, clock]);
+  const govee = Array.isArray(data?.govee?.points) ? data.govee : undefined;
+  const goveeReadings = govee?.points;
+  const goveeLatest = goveeReadings?.at(-1);
+  const goveePoints = useMemo(() => goveeSensorPoints(goveeReadings ?? [], clock), [goveeReadings, clock]);
+  const goveeChart = useMemo(() => sensorChartData(goveePoints, period, anchor, customStart, customEnd, clock), [goveePoints, period, anchor, customStart, customEnd, clock]);
   const dailyParticulate = useMemo(() => ({
     pm25: lastDailyParticulate(data?.points ?? [], "pm25", chart.start, chart.end, clock, data?.bucketMinutes ?? 10),
     pm10: lastDailyParticulate(data?.points ?? [], "pm10", chart.start, chart.end, clock, data?.bucketMinutes ?? 10),
@@ -100,26 +114,30 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
   const trends = useMemo(() => Object.fromEntries(METRICS.map((metric) => [metric.key,
     recentSensorTrend(data?.points ?? [], metric.key, data?.latest?.[metric.key], clock),
   ])) as Record<OutdoorSensorMetric, ReturnType<typeof recentSensorTrend>>, [data, clock]);
-  const metricKey = selected === "indoorTemperature" && !thermostat ? "temperature" : selected;
-  const isParticulate = metricKey === "pm25" || metricKey === "pm10";
-  const compareTemperature = Boolean(thermostat && (metricKey === "temperature" || metricKey === "indoorTemperature"));
-  const metricCards: Metric[] = thermostat
-    ? METRICS.flatMap<Metric>((metric) => metric.key === "temperature"
-      ? [{ ...metric, label: "Kinti hőmérséklet" }, THERMOSTAT_METRIC] : [metric])
-    : METRICS;
-  const visible = isParticulate ? metricCards.slice(0, 2) : metricCards.filter((metric) =>
-    compareTemperature ? (metric.key === "temperature" || metric.key === "indoorTemperature") : metric.key === metricKey);
-  const plotFor = (key: SensorMetric) => key === "indoorTemperature" ? indoorChart : chart;
+  const group = metricGroup(selected);
+  const isParticulate = group === "particulate";
+  const showThermostat = Boolean(thermostat && group === "temperature");
+  const showGovee = Boolean(govee && (group === "temperature" || group === "humidity"));
+  const metricCards = METRICS.flatMap<Metric>((metric) => {
+    if (metric.key === "temperature" && (thermostat || govee)) return [
+      { ...metric, label: "Kinti hőmérséklet" }, ...(thermostat ? [THERMOSTAT_METRIC] : []), ...(govee ? [GOVEE_TEMPERATURE] : []),
+    ];
+    if (metric.key === "humidity" && govee) return [{ ...metric, label: "Kinti páratartalom" }, GOVEE_HUMIDITY];
+    return [metric];
+  });
+  const visible = metricCards.filter(({ key }) => metricGroup(key) === group);
+  const plotFor = (key: SensorMetric) => key === "indoorTemperature" ? indoorChart
+    : key === "goveeTemperature" || key === "goveeHumidity" ? goveeChart : chart;
   const series = visible.map(({ key, color }) => {
     const { data: points, gapMs, resolution } = plotFor(key);
-    const maxGap = key === "indoorTemperature" && resolution === "sample" ? 30 * 60_000 : gapMs;
-    return { key, color, segments: observationSegments(points, (point) => point[key], maxGap) };
+    const slowerSource = key === "indoorTemperature" || key === "goveeTemperature" || key === "goveeHumidity";
+    const maxGap = slowerSource && resolution === "sample" ? 30 * 60_000 : gapMs;
+    return { key, color, data: points, segments: observationSegments(points, (point) => point[key], maxGap) };
   });
   const hasIndoorGaps = series.some(({ key, segments }) => key === "indoorTemperature" && segments.length > 1);
-  const hoverPoints = useMemo(() => compareTemperature ? temperatureChartReadout(chart.data, indoorChart.data) : chart.data,
-    [compareTemperature, chart.data, indoorChart.data]);
+  const hoverPoints = sensorChartReadout(series);
   const indoorTrend = thermostat?.status === "ok" ? recentSensorTrend(indoorPoints, "indoorTemperature", thermostatLatest, clock) : null;
-  const amounts = visible.flatMap(({ key }) => plotFor(key).data.flatMap((point) => {
+  const amounts = series.flatMap(({ key, data: points }) => points.flatMap((point) => {
     const range = point.ranges?.[key], value = point[key];
     return range ? [range.min, range.max] : value === undefined ? [] : [value];
   }));
@@ -180,17 +198,19 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
     <div className="personal-sensor__intro"><button className="refresh-button" disabled={busy || loading} onClick={() => void refresh()}><span aria-hidden="true">↻ </span>{busy ? "Frissítés…" : import.meta.env.DEV ? "Frissítés" : refreshLabel}</button></div>
     {(message || data?.error) && <p className="personal-sensor__message" role="status">{message || "A forrás nem válaszolt teljesen; a korábban rögzített mérések láthatók."}</p>}
     <SensorClimateHighlights data={data} clock={clock} />
-    <div className={`personal-sensor__metrics${thermostat ? " has-thermostat" : ""}`} aria-label="Mért értékek">
+    <div className={`personal-sensor__metrics${thermostat ? " has-thermostat" : ""}${govee ? " has-govee" : ""}`} aria-label="Mért értékek">
       {metricCards.map((metric) => {
         const { key } = metric;
         const isIndoor = key === "indoorTemperature";
-        const latest = isIndoor ? thermostatLatest : data?.latest?.[key];
+        const isGovee = key === "goveeTemperature" || key === "goveeHumidity";
+        const latest = isGovee ? goveeLatest && { timestamp: goveeLatest.timestamp, value: key === "goveeTemperature" ? goveeLatest.temperature : goveeLatest.humidity }
+          : isIndoor ? thermostatLatest : data?.latest?.[key];
         const timestamp = latest && Number.isFinite(Date.parse(latest.timestamp)) ? Date.parse(latest.timestamp) : NaN;
         const valid = latest && Number.isFinite(latest.value) && Number.isFinite(timestamp) && timestamp <= clock;
-        const maxAge = isIndoor ? thermostat?.maxAgeMinutes ?? 45 : 30;
-        const old = valid && (clock - timestamp > maxAge * 60_000 || (isIndoor && thermostat?.status !== "ok"));
+        const maxAge = isGovee ? 45 : isIndoor ? thermostat?.maxAgeMinutes ?? 45 : 30;
+        const old = valid && (clock - timestamp > maxAge * 60_000 || (isIndoor && thermostat?.status !== "ok") || (isGovee && govee?.status !== "ok"));
         const isSelected = visible.some(({ key }) => key === metric.key);
-        const trend = isIndoor ? indoorTrend : trends[key];
+        const trend = isGovee ? null : isIndoor ? indoorTrend : trends[key];
         const rounded = trend ? Number(trend.delta.toFixed(1)) : 0;
         const trendUnit = metric.key === "humidity" ? "százalékpont" : metric.unit;
         const trendText = !trend ? "— Nincs elég friss adat · kb. 1 óra"
@@ -204,15 +224,15 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
           <button type="button" className="personal-sensor__metric-select" aria-pressed={isSelected} onClick={() => { setSelected(metric.key); setHovered(null); setOpenInfo(null); }}>
             <span><i style={{ backgroundColor: metric.color }} />{metric.label}</span>
             <strong>{valid ? formatNumber(latest.value, metric.decimals) : "—"}<small>{metric.unit}</small></strong>
-            <small>{valid ? `${old ? "Korábbi · " : isIndoor ? "Jelentve · " : "Mérés · "}${measuredTime.format(new Date(timestamp))}` : isIndoor ? "Nincs termosztátjelentés" : "Nincs mérés"}</small>
-            <small className={`personal-sensor__trend${trend ? "" : " is-unavailable"}`} aria-label={trendLabel} title={trend ? `Összehasonlított mérések: ${safeTime(trend.from)} – ${safeTime(trend.to)} (bolgár idő).` : undefined}>{trendText}</small>
+            <small>{valid ? `${old ? "Korábbi · " : isGovee ? "Lekérdezve · " : isIndoor ? "Jelentve · " : "Mérés · "}${measuredTime.format(new Date(timestamp))}` : isGovee ? "Nincs Govee-adat" : isIndoor ? "Nincs termosztátjelentés" : "Nincs mérés"}</small>
+            {isGovee ? <small>{govee?.room || govee?.model}</small> : <small className={`personal-sensor__trend${trend ? "" : " is-unavailable"}`} aria-label={trendLabel} title={trend ? `Összehasonlított mérések: ${safeTime(trend.from)} – ${safeTime(trend.to)} (bolgár idő).` : undefined}>{trendText}</small>}
           </button>
           <button type="button" className="personal-sensor__metric-info" aria-label={`${metric.label} magyarázata`} aria-expanded={openInfo === metric.key} aria-controls={openInfo === metric.key ? infoId : undefined} onClick={() => setOpenInfo(openInfo === metric.key ? null : metric.key)}>i</button>
-          {openInfo === metric.key && <div className="personal-sensor__info-panel" id={infoId} role="note"><strong>{metric.label}</strong><p>{EXPLANATIONS[metric.key]}</p><p>Az egyórás nyíl két tényleges mérés különbségét jelzi.</p></div>}
+          {openInfo === metric.key && <div className="personal-sensor__info-panel" id={infoId} role="note"><strong>{metric.label}</strong><p>{EXPLANATIONS[metric.key]}</p>{!isGovee && <p>Az egyórás nyíl két tényleges mérés különbségét jelzi.</p>}</div>}
         </div>;
       })}
     </div>
-    <div className="personal-sensor__chart-head"><div><h3>{isParticulate ? "Szálló por" : compareTemperature ? "Kinti és benti hőmérséklet" : visible[0].label} alakulása</h3><span>{period === "month" ? "Napi átlag · sáv: mért minimum–maximum" : chart.resolution === "sample" ? "10 perces idősávok utolsó mérése" : chart.resolution === "hour" ? "Óránkénti átlag" : "Napi átlag"}</span></div><div className="personal-sensor__legend">{visible.map((metric) => <span key={metric.key}><i style={{ backgroundColor: metric.color }} />{metric.label}</span>)}</div></div>
+    <div className="personal-sensor__chart-head"><div><h3>{isParticulate ? "Szálló por" : group === "temperature" ? showThermostat && !govee ? "Kinti és benti hőmérséklet" : "Hőmérséklet" : group === "humidity" ? "Páratartalom" : "Légnyomás"} alakulása</h3><span>{period === "month" ? "Napi átlag · sáv: mért minimum–maximum" : chart.resolution === "sample" ? "10 perces idősávok utolsó értéke" : chart.resolution === "hour" ? "Óránkénti átlag" : "Napi átlag"}</span></div><div className="personal-sensor__legend">{visible.map((metric) => <span key={metric.key}><i style={{ backgroundColor: metric.color }} />{metric.label}</span>)}</div></div>
     {!hasMeasurements ? <div className="personal-sensor__empty atlas-chart">Erre az időszakra nincs mért adat.</div> : <div ref={chartRef} className="personal-sensor__chart atlas-chart">
       <div className="personal-sensor__readout">{active ? <>
         <strong>{chart.resolution === "day" ? fullDate.format(new Date(active.timestamp)) : `Idősáv kezdete: ${safeTime(active.timestamp)}`}</strong>
@@ -297,7 +317,8 @@ export function PersonalSensor({ endpoint, loading, refreshLabel, onRefresh }: P
         </div>
       </details>
     </section>}
-    {compareTemperature && <p className="personal-sensor__footnote">Benti forrás: Smart Life / Tuya. {hasIndoorGaps && "A szaggatott vonal két mérés közötti adathiányt jelöl. "}Lekérdezés: {safeTime(thermostat?.checkedAt)} · bolgár idő.</p>}
-    <p className="personal-sensor__footnote">Forrás: <a href={data?.sourceUrl ?? "https://sensor.community/"} target="_blank" rel="noreferrer">Madavi{data?.sensorId ? ` · ${data.sensorId}` : ""}</a>. A Sensor.Community érzékelő saját mérései; a légnyomás nem tengerszintre átszámított. {chart.resolution !== "sample" && "Az átlagok a rendelkezésre álló mintákból készülnek. "}{compareTemperature ? "A kinti adathiányok helye üres. " : "Az adathiányokat nem kötjük össze. "}{data?.points.length ? `Az első tárolt idősáv: ${safeTime(data.points[0].timestamp)}. ` : ""}Lekérdezés: {safeTime(data?.checkedAt)} · bolgár idő.</p>
+    {showThermostat && <p className="personal-sensor__footnote">Termosztát: Smart Life / Tuya. {hasIndoorGaps && "A szaggatott vonal két mérés közötti adathiányt jelöl. "}Lekérdezés: {safeTime(thermostat?.checkedAt)} · bolgár idő.</p>}
+    {showGovee && <p className="personal-sensor__footnote">Govee{govee?.model ? ` ${govee.model}` : ""}{govee?.room ? ` · ${govee.room}` : ""}. Az ábrán a Govee-lekérdezés ideje szerepel; a mérési időpontot az API nem közli. {govee?.status !== "ok" && (govee?.status === "stale" ? "A korábbi értékek látszanak. " : "Még nincs elérhető adat. ")}</p>}
+    <p className="personal-sensor__footnote">Forrás: <a href={data?.sourceUrl ?? "https://sensor.community/"} target="_blank" rel="noreferrer">Madavi{data?.sensorId ? ` · ${data.sensorId}` : ""}</a>. A Sensor.Community érzékelő saját mérései; a légnyomás nem tengerszintre átszámított. {chart.resolution !== "sample" && "Az átlagok a rendelkezésre álló mintákból készülnek. "}{showThermostat ? "A kinti adathiányok helye üres. " : "Az adathiányokat nem kötjük össze. "}{data?.points.length ? `Az első tárolt idősáv: ${safeTime(data.points[0].timestamp)}. ` : ""}Lekérdezés: {safeTime(data?.checkedAt)} · bolgár idő.</p>
   </article>;
 }

@@ -118,3 +118,20 @@ test("Tuya augments the public sensor snapshot without moving the device ID or t
   const disabled = await refresh(fetchThermostat, {});
   assert.equal(disabled.thermostat, undefined);
 });
+
+test("the Govee snapshot is independent of the outdoor archive and a failed poll never creates a measurement", async () => {
+  const root = await mkdtemp(join(tmpdir(), "personal-sensor-govee-"));
+  const historyFile = join(root, "history.json"), outputFile = join(root, "public.json");
+  const govee = { model: "H5179", room: "Nappali", checkedAt: now.toISOString(), status: "ok",
+    points: [{ timestamp: now.toISOString(), temperature: 9.3, humidity: 63.6 }] };
+  const refresh = (at, goveeSnapshot) => fetchPersonalSensor(at, {
+    historyFile, outputFile, goveeSnapshot, thermostat: { env: {} }, fetchImpl: async () => new Response(null, { status: 503 }),
+  });
+  const first = await refresh(now, Promise.resolve(govee));
+  assert.deepEqual(first.govee, govee);
+  assert.deepEqual(first.points, []);
+  const later = new Date(now.getTime() + 20 * 60_000);
+  const stale = await refresh(later, Promise.resolve({ model: "H5179", room: "Másik helyiség", status: "unavailable", checkedAt: later.toISOString(), points: [] }));
+  assert.deepEqual(stale.govee, { ...govee, status: "stale", checkedAt: later.toISOString() });
+  assert.deepEqual((await refresh(later)).govee, stale.govee, "local outdoor refresh preserves the separately collected readings");
+});

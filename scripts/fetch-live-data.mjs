@@ -1,5 +1,4 @@
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
@@ -9,7 +8,8 @@ import { mergePlantHistory, reconcileNuclearPlant } from "./entsoe-plant-history
 import { repairNuclearDropouts } from "./energy-mix-repair.mjs";
 import { fetchEnergyNews } from "./energy-news.mjs";
 import { addHungarianNewsTranslations } from "./news-translation.mjs";
-import { normalizeGoveeTemperature, repairClimateHistory } from "./govee-temperature.mjs";
+import { fetchGoveeClimate, goveeArchiveKey, goveeSensorSnapshot, mergeGoveeHistory, sameGoveeDevice } from "./govee-climate.mjs";
+import { repairClimateHistory } from "./govee-temperature.mjs";
 import { isValidClimateValues } from "../shared/climateValidity.mjs";
 import { fetchAirQuality } from "./air-quality.mjs";
 import { fetchPersonalSensor } from "./personal-sensor.mjs";
@@ -24,7 +24,6 @@ process.env.TZ = TIME_ZONE;
 const execFileAsync = promisify(execFile);
 const outputDir = resolve("public/data");
 const historyDir = resolve(".data-history");
-const historyFile = resolve(historyDir, "govee-history.json");
 const energyHistoryFile = resolve(historyDir, "sungrow-energy-history.json");
 const bulgariaMixHistoryFile = resolve(historyDir, "bulgaria-energy-mix.json");
 const sungrowDayHistoryDir = resolve(historyDir, "sungrow-days");
@@ -33,7 +32,6 @@ const pad = (value) => String(value).padStart(2, "0");
 const dayId = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
 const monthId = dayId.slice(0, 6);
 const yearId = dayId.slice(0, 4);
-const climateRetentionMs = 370 * 86_400_000;
 const sungrowDayRetention = Math.max(7, Math.min(62, numberFromEnvironment("SUNGROW_DAY_HISTORY_DAYS", 31)));
 
 function numberFromEnvironment(name, fallback) {
@@ -78,64 +76,58 @@ function averageClimate(samples, keyType) {
   });
 }
 
-async function readClimateHistory() {
-  try {
-    return JSON.parse(await readFile(historyFile, "utf8"));
-  } catch { /* restore from the last published Pages deployment */ }
-
+async function readPublishedClimateHistory(device) {
+  // The legacy array is anonymous. Its paired dashboard identifies which
+  // device it belongs to; never assign another sensor's history to this one.
+  const dashboard = await readPublished("dashboard-today");
+  const previous = dashboard?.source !== "demo" ? dashboard?.govee?.devices?.[0] : null;
+  if (!sameGoveeDevice(previous?.id, device.id)) return [];
+  const normalize = (rows) => Array.isArray(rows) ? (previous.sku ? rows : repairClimateHistory(rows.filter(isValidClimateSample))) : [];
   const published = await readPublished("govee-history");
-  if (Array.isArray(published)) return published;
+  if (Array.isArray(published)) return normalize(published);
 
   const historyUrl = process.env.CLIMATE_HISTORY_URL;
   if (!historyUrl) return [];
   try {
-    const response = await fetch(historyUrl, { headers: { Accept: "application/json" } });
+    const response = await fetch(historyUrl, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(8_000) });
     if (!response.ok) return [];
-    return await response.json();
+    return normalize(await response.json());
   } catch {
     return [];
   }
 }
 
-async function updateClimateHistory(govee) {
-  const stored = await readClimateHistory();
-  const current = govee.devices[0];
-  const bucketTime = Math.floor(now.getTime() / 300_000) * 300_000;
-  const sample = {
-    timestamp: new Date(bucketTime).toISOString(),
-    temperature: current.temperatureC,
-    humidity: current.humidityPct,
-  };
-  const earliest = now.getTime() - climateRetentionMs;
-  const byTimestamp = new Map(
-    (Array.isArray(stored) ? stored : [])
-      .filter((item) => isValidClimateSample(item) && new Date(item?.timestamp).getTime() >= earliest)
-      .map((item) => [item.timestamp, item]),
-  );
-  if (isValidClimateSample(sample)) byTimestamp.set(sample.timestamp, sample);
-  const history = repairClimateHistory([...byTimestamp.values()].sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp)));
-
-  await Promise.all([mkdir(historyDir, { recursive: true }), mkdir(outputDir, { recursive: true })]);
+async function collectGovee() {
+  const device = await fetchGoveeClimate(now);
+  if (!device) return null;
+  const archiveDir = resolve(historyDir, "govee");
+  const archive = resolve(archiveDir, `${goveeArchiveKey(device.id)}.json`);
+  const [cached, published] = await Promise.all([
+    readFile(archive, "utf8").then(JSON.parse).catch(() => []),
+    readPublishedClimateHistory(device),
+  ]);
+  const history = mergeGoveeHistory([published, cached], device, now);
+  await Promise.all([mkdir(archiveDir, { recursive: true }), mkdir(outputDir, { recursive: true })]);
   const serialized = `${JSON.stringify(history, null, 2)}\n`;
   await Promise.all([
-    writeFile(historyFile, serialized, "utf8"),
+    writeFile(archive, serialized, "utf8"),
     writeFile(resolve(outputDir, "govee-history.json"), serialized, "utf8"),
   ]);
 
-  const todayKey = localDateKey(now);
-  const days = Object.fromEntries([...new Set(history.map((item) => localDateKey(item.timestamp)))].map((key) => [key, history
-    .filter((item) => localDateKey(item.timestamp) === key)
-    .map((item) => ({
-      label: new Intl.DateTimeFormat("hu-HU", { hour: "2-digit", minute: "2-digit" }).format(new Date(item.timestamp)),
-      ...item,
-    }))]));
-  return {
-    today: days[todayKey] ?? [],
+  const days = {};
+  const timeFormatter = dateTimeFormatter({ hour: "2-digit", minute: "2-digit" });
+  for (const item of history) (days[localDateKey(item.timestamp)] ??= []).push({
+    label: timeFormatter.format(new Date(item.timestamp)), ...item,
+  });
+  const charts = {
+    today: days[localDateKey(now)] ?? [],
     "7d": averageClimate(history, "day"),
     "30d": averageClimate(history, "day"),
     year: averageClimate(history, "month"),
     days,
   };
+  console.log(`Govee: ${history.length} tárolt minta; friss lekérdezés rendben.`);
+  return { devices: [device], charts, snapshot: goveeSensorSnapshot(device, history, now) };
 }
 
 async function readPublished(name) {
@@ -839,52 +831,6 @@ async function getSolarForecast() {
   return { updatedAt: now.toISOString(), systemKwp, tiltDeg, azimuthDeg, performanceRatio, days };
 }
 
-async function getGovee() {
-  const apiKey = process.env.GOVEE_API_KEY;
-  if (!apiKey) return null;
-  const headers = { "Content-Type": "application/json", "Govee-API-Key": apiKey };
-  const devicesResponse = await fetch(DATA_SOURCE_ENDPOINTS.govee.devicesApi, { headers });
-  if (!devicesResponse.ok) throw new Error(`Govee eszközlista: HTTP ${devicesResponse.status}`);
-  const devicesBody = await devicesResponse.json();
-  const devices = devicesBody.data ?? devicesBody.payload ?? [];
-  const device = devices.find((item) => process.env.GOVEE_DEVICE_ID && item.device === process.env.GOVEE_DEVICE_ID)
-    ?? devices.find((item) => process.env.GOVEE_DEVICE_SKU && item.sku === process.env.GOVEE_DEVICE_SKU)
-    ?? devices.find((item) => item.capabilities?.some((capability) => capability.instance === "sensorTemperature"));
-  if (!device) throw new Error("Nem található hőmérsékletet mérő Govee eszköz.");
-
-  const stateResponse = await fetch(DATA_SOURCE_ENDPOINTS.govee.stateApi, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ requestId: randomUUID(), payload: { sku: device.sku, device: device.device } }),
-  });
-  if (!stateResponse.ok) throw new Error(`Govee állapot: HTTP ${stateResponse.status}`);
-  const stateBody = await stateResponse.json();
-  const capabilities = stateBody.payload?.capabilities ?? [];
-  const state = (instance) => capabilities.find((item) => item.instance === instance)?.state?.value;
-  const temperatureCapability = device.capabilities?.find((item) => item.instance === "sensorTemperature");
-  const declaredUnit = temperatureCapability?.parameters?.unit ?? "";
-  const temperatureC = normalizeGoveeTemperature(numberValue(state("sensorTemperature"), Number.NaN), declaredUnit);
-  const humidityPct = numberValue(state("sensorHumidity"));
-  const battery = capabilities.find((item) => /battery/i.test(item.instance ?? ""));
-
-  if (!isValidClimateSample({ temperature: temperatureC, humidity: humidityPct })) {
-    throw new Error("Hiányzó vagy érvénytelen klímamérés; a hibás minta kihagyva.");
-  }
-
-  return {
-    devices: [{
-      id: device.device,
-      name: device.deviceName || device.sku,
-      room: process.env.GOVEE_ROOM_NAME || device.deviceName || "Otthon",
-      temperatureC,
-      humidityPct,
-      batteryPct: numberValue(battery?.state?.value, 100),
-      updatedAt: now.toISOString(),
-    }],
-    chart: [{ label: pad(now.getHours()), temperature: temperatureC, humidity: humidityPct }],
-  };
-}
-
 const energyMixFields = {
   nuclear: ["nuclear"],
   coal: ["fossil_brown_coal_lignite", "fossil_hard_coal", "fossil_coal_derived_gas", "fossil_peat"],
@@ -1156,17 +1102,22 @@ async function optionalSource(name, fetcher) {
 
 const previousNews = await readPublished("energy-news");
 const previousMix = await readPublished("bulgaria-energy-mix");
+const goveeTask = optionalSource("Govee", collectGovee);
+const goveeSnapshot = process.env.GOVEE_API_KEY?.trim() ? goveeTask.then((collection) => collection?.snapshot ?? {
+  model: process.env.GOVEE_DEVICE_SKU?.trim() || null,
+  room: process.env.GOVEE_ROOM_NAME?.trim() || null,
+  checkedAt: now.toISOString(), status: "unavailable", points: [],
+}) : undefined;
 const [sungrow, govee, forecast, bulgariaMix, energyNews, airQuality, personalSensor] = await Promise.all([
   optionalSource("Sungrow", getSungrow),
-  optionalSource("Govee", getGovee),
+  goveeTask,
   optionalSource("Előrejelzés", getSolarForecast),
   optionalSource("Bulgária energiamix", getBulgariaEnergyMix),
   optionalSource("Bolgár energiahírek", async () => addHungarianNewsTranslations(await fetchEnergyNews(now), { previousItems: previousNews?.items, requestedUrl: "" })),
   optionalSource("Szálló por", () => fetchAirQuality(now)),
-  optionalSource("Saját szenzor", () => fetchPersonalSensor(now)),
+  optionalSource("Saját szenzor", () => fetchPersonalSensor(now, { goveeSnapshot })),
 ]);
 await mkdir(outputDir, { recursive: true });
-const climateCharts = govee ? await updateClimateHistory(govee) : null;
 const warnings = [
   ...(sungrow?.metrics.status === "warning" ? [{
     source: "Sungrow",
@@ -1180,7 +1131,7 @@ for (const range of ["today", "7d", "30d", "year"]) {
   const dashboard = mergeDashboard({
     previous: await readPublished(`dashboard-${range}`), now, warnings, forecast,
     solar: sungrow && { ...sungrow.metrics, chart: sungrow.charts[range], energyChart: sungrow.energyCharts[range] },
-    govee: govee && { ...govee, chart: climateCharts[range] },
+    govee: govee && { devices: govee.devices, chart: govee.charts[range] },
   });
   await writeFile(resolve(outputDir, `dashboard-${range}.json`), `${JSON.stringify(dashboard, null, 2)}\n`, "utf8");
 }
@@ -1190,7 +1141,7 @@ if (sungrow) {
     const dashboard = mergeDashboard({
       previous: await readPublished(`dashboard-day-${date}`), now, warnings, forecast,
       solar: { ...sungrow.metrics, chart: dayData.chart, energyChart: dayData.energyChart },
-      govee: govee && { ...govee, chart: climateCharts.days[date] ?? [] },
+      govee: govee && { devices: govee.devices, chart: govee.charts.days[date] ?? [] },
     });
     await writeFile(resolve(outputDir, `dashboard-day-${date}.json`), `${JSON.stringify(dashboard, null, 2)}\n`, "utf8");
   }

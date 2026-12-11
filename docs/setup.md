@@ -42,8 +42,8 @@ Az **Actions → Variables** részen add meg:
 | `SUNGROW_PS_ID` | nem | Numerikus iSolarCloud erőmű-azonosító; egyetlen erőműnél automatikusan felismeri |
 | `SUNGROW_HOST` | ajánlott | Magyarországról: `https://gateway.isolarcloud.eu` |
 | `SUNGROW_APPKEY` | nem | iSolarCloud klienskulcs; ha üres, a jelenlegi közösségi kulcsot használja |
-| `GOVEE_DEVICE_ID` | nem | A Govee eszköz azonosítója; ha üres, az első hőmérőt választja |
-| `GOVEE_DEVICE_SKU` | nem | Például `H5179`; eszközválasztáshoz használható |
+| `GOVEE_DEVICE_ID` | nem | A Govee-eszköz pontos azonosítója; több azonos modell közül ezzel lehet választani |
+| `GOVEE_DEVICE_SKU` | nem | Például `H5179`; ha nincs megadva eszközazonosító, az egyetlen ilyen modellt választja |
 | `GOVEE_ROOM_NAME` | nem | Például `Nappali` |
 | `CO2_KG_PER_KWH` | nem | Becsült kg CO₂/kWh szorzó; alapérték: `0.233` |
 | `SOLAR_SYSTEM_KWP` | nem | Névleges rendszerteljesítmény; alapérték: `5` |
@@ -79,5 +79,7 @@ Nyisd meg az **Actions → Deploy to GitHub Pages** munkafolyamatot, majd válas
 ## Hogyan működik?
 
 Az automatizmus a GoSungrow `AppService.getPowerStationData` és `WebAppService.showPSView` végpontjaiból készíti el a napelemes adatokat. A Govee eszközök felderítéséhez a `/router/api/v1/user/devices`, az állapot lekéréséhez a `/router/api/v1/device/state` végpontot használja. A bolgár országos termelési mix és terhelés elsődleges forrása az ENTSO-E Transparency Platform; a lekérő 2025. január 1-jétől órás előzményt épít, majd a későbbi futásokban csak az utolsó három napot frissíti.
+
+A **Saját szenzor** blokkban a Govee hőmérséklet- és páratartalom-kártyái a meglévő 20 perces adatfrissítésből kapnak értékeket, külön API-lekérés nélkül. Az API a mérés pontos idejét nem közli, ezért a felület az adatlekérdezés idejét jelzi bolgár időben. A saját szenzor adatfájljába nem kerül hozzáférési kulcs vagy Govee-eszközazonosító; a megjelenített hőmérséklet, pára, időpont és helyiségnév a nyilvános Pages oldalon elérhető.
 
 A GoSungrow az iSolarCloud nem hivatalos, közösségi kliensprogramja. Mivel az iSolarCloud felülete változhat, egy későbbi szolgáltatói módosítás után az adatlekérés igazítást igényelhet.

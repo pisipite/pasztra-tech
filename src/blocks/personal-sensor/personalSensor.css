@@ -26,6 +26,7 @@
 @media (max-width: 700px) { .personal-sensor__twins .personal-sensor__highlight-content { position: static; box-shadow: none; border: 0; width: auto; } }
 .personal-sensor__metrics { display: grid; grid-template-columns: repeat(var(--personal-metric-columns, 5), minmax(0, 1fr)); gap: 8px; }
 .personal-sensor__metrics.has-thermostat { --personal-metric-columns: 6; }
+.personal-sensor__metrics.has-govee { --personal-metric-columns: 4; }
 .personal-sensor__metric { position: relative; min-width: 0; border: 1px solid var(--surface-border); border-radius: 8px; color: var(--text-primary); background: var(--surface-inset); }
 .personal-sensor__metric.is-selected { border-color: var(--personal-pressure); box-shadow: inset 0 -3px var(--personal-pressure); }
 .personal-sensor__metric.is-info-open { z-index: 12; }
@@ -44,6 +45,7 @@
 .personal-sensor__info-panel strong { font-weight: 700; }
 .personal-sensor__info-panel p { margin: 7px 0 0; }
 .personal-sensor__metric:last-child .personal-sensor__info-panel { right: 0; left: auto; }
+@media (min-width: 1051px) { .personal-sensor__metrics.has-govee .personal-sensor__metric:nth-child(4n) .personal-sensor__info-panel { right: 0; left: auto; } }
 .personal-sensor__chart-head { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin: 30px 0 8px; }
 .personal-sensor__chart-head h3 { margin: 0 0 5px; font: 600 23px "Oswald", sans-serif; }
 .personal-sensor__chart-head > div > span, .personal-sensor__readout { color: var(--text-secondary); font-size: 12px; }

@@ -170,6 +170,13 @@ export async function fetchPersonalSensor(now = new Date(), options = {}) {
     fetchImpl, cacheFile: resolve(dirname(historyFile), "weather-city-conditions.json"),
   }).catch(() => []) : [];
   const thermostat = await thermostatTask;
+  const previousGovee = savedPublication?.govee ?? savedHistory?.govee;
+  const fetchedGovee = await options.goveeSnapshot;
+  // Keep the previous instrument's own label and dates on failure. A first
+  // failed connection stays empty; local outdoor refreshes retain Govee data.
+  const govee = fetchedGovee?.status === "unavailable" && previousGovee?.points?.length
+    ? { ...previousGovee, checkedAt: fetchedGovee.checkedAt, status: "stale" }
+    : fetchedGovee ?? previousGovee;
   const result = {
     source: "Madavi", sensorId: SOURCE.chipId, sensorName: SOURCE.name,
     sourceUrl: new URL(`csvfiles.php?sensor=${encodeURIComponent(SOURCE.chipId)}`, SOURCE.archiveBase).href,
@@ -177,6 +184,7 @@ export async function fetchPersonalSensor(now = new Date(), options = {}) {
     status: !points.length ? "unavailable" : error || !fresh ? "stale" : "ok",
     error, bucketMinutes: SOURCE.bucketMinutes, latest, points, weatherTwins,
     ...(thermostat ? { thermostat: thermostat.snapshot } : {}),
+    ...(govee ? { govee } : {}),
     collection: { archiveChecks },
   };
   await Promise.all([mkdir(dirname(historyFile), { recursive: true }), mkdir(dirname(outputFile), { recursive: true })]);

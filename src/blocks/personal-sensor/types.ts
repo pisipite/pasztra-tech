@@ -1,5 +1,5 @@
 export type OutdoorSensorMetric = "pm25" | "pm10" | "temperature" | "humidity" | "pressure";
-export type SensorMetric = OutdoorSensorMetric | "indoorTemperature";
+export type SensorMetric = OutdoorSensorMetric | "indoorTemperature" | "goveeTemperature" | "goveeHumidity";
 export interface SensorPoint {
   timestamp: string;
   pm25?: number;
@@ -8,6 +8,8 @@ export interface SensorPoint {
   humidity?: number;
   pressure?: number;
   indoorTemperature?: number;
+  goveeTemperature?: number;
+  goveeHumidity?: number;
   observedAt?: Partial<Record<SensorMetric, string>>;
 }
 export interface SensorChartPoint extends SensorPoint {
@@ -31,6 +33,19 @@ export interface ThermostatData {
   maxAgeMinutes: number;
   points: ThermostatReading[];
 }
+export interface GoveeReading {
+  /** Time of the status request, not the device's measurement time. */
+  timestamp: string;
+  temperature: number;
+  humidity: number;
+}
+export interface GoveeSensorData {
+  model: string | null;
+  room: string | null;
+  checkedAt: string;
+  status: "ok" | "stale" | "unavailable";
+  points: GoveeReading[];
+}
 export interface PersonalSensorData {
   sensorId: string;
   sensorName: string;
@@ -45,4 +60,5 @@ export interface PersonalSensorData {
   points: SensorPoint[];
   weatherTwins?: SensorWeatherTwin[];
   thermostat?: ThermostatData;
+  govee?: GoveeSensorData;
 }

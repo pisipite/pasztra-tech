@@ -42,9 +42,9 @@ nem írja át a már publikált JSON-fájlokat: sikeres adatgyűjtés és közz�
 
 ## Govee mérési előzmények
 
-A 20 percenként ütemezett munkafolyamat minden Govee-mérést időbélyeggel hozzáfűz a `.data-history/govee-history.json` előzményhez. A fájlt a GitHub Actions gyorsítótára őrzi meg a futások között; mentése az összeállítás és közzététel előtt történik. A legutóbbi Pages-kiadásban található `data/govee-history.json` tartalék visszaállítási forrás. Az előzmény legfeljebb 370 napot tart meg.
+A 20 percenként ütemezett munkafolyamat a Govee API-jából kiolvasott mintákat eszközönként külön tárolja a `.data-history/govee/` könyvtárban, legfeljebb 370 napra visszamenően. A futások között a GitHub Actions gyorsítótára tárolja az előzményeket. A legutóbbi Pages-kiadásban található `data/govee-history.json` változatlanul egy tömb, és akkor használható tartalék visszaállítási forrásként, ha a vele együtt közzétett `dashboard-today.json` ugyanahhoz az eszközhöz tartozik.
 
-A napi grafikon az időbélyeges méréseket, a heti és havi grafikon a napi átlagokat, az éves grafikon pedig a havi átlagokat használja. Mivel a Govee API aktuális állapotot ad vissza, a történeti vonal a funkció bekapcsolása utáni mérésekből épül fel.
+A `data/personal-sensor.json` opcionális `govee` objektuma `model`, `room`, `checkedAt`, `status` és `points` mezőt tartalmaz; a pontok mezői `timestamp` (lekérdezési idő), `temperature` (°C) és `humidity` (relatív páratartalom, %). A Saját szenzor grafikonja a Govee-adatokat külön görbén mutatja, rövid időszakban 10 perces idősávokban, hosszabb időszakban a meglévő órás vagy napi összesítéssel, havi nézetben min–max sávval. A Govee API az aktuális állapotot adja vissza; kimaradáskor nem kerül új pont az előzménybe.
 
 ## Válaszformátum
 
