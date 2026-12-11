@@ -82,8 +82,9 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
   ])) as Record<OutdoorSensorMetric, ReturnType<typeof recentSensorTrend>>, [data, clock]);
   const group = metricGroup(selected);
   const isParticulate = group === "particulate";
+  const isClimate = group === "temperature" || group === "humidity";
   const showThermostat = Boolean(thermostat && group === "temperature");
-  const showGovee = Boolean(govee && (group === "temperature" || group === "humidity"));
+  const showGovee = Boolean(govee && isClimate);
   const metricCards = METRICS.flatMap<Metric>((metric) => {
     if (metric.key === "temperature" && (thermostat || govee)) return [
       { ...metric, label: "Kinti hőmérséklet" }, ...(thermostat ? [THERMOSTAT_METRIC] : []), ...(govee ? [GOVEE_TEMPERATURE] : []),
@@ -230,7 +231,7 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
                 : <line x1={firstX} x2={firstX} y1={y(range.min)} y2={y(range.max)} stroke={color} strokeWidth="5" opacity=".25" vectorEffect="non-scaling-stroke" />)}
               {segment.length > 1
                 ? <polyline points={segment.map(({ point, value }) => `${x(point.timestamp)},${y(value)}`).join(" ")} fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-                : <circle cx={firstX} cy={y(segment[0].value)} r="4" fill={color} />}
+                : <circle cx={firstX} cy={y(segment[0].value)} r={isClimate ? 2.5 : 4} fill={color} />}
             </g>;
           })}
         </Fragment>)}
