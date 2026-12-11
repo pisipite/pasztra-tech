@@ -1,4 +1,20 @@
-.intro__climate { position: absolute; z-index: 1; inset: 0; container-type: size; pointer-events: none; }
+.intro__climate {
+  --cover-ink: #fff4de;
+  --cover-caption: #ede5d4;
+  --cover-wash: rgb(15 33 28 / 69%);
+  --cover-rule: rgb(255 242 215 / 18%);
+  --cover-shadow: 0 2px 9px rgb(7 19 17 / 19%);
+  --cover-filter: blur(5px) saturate(.85);
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  container-type: size;
+  pointer-events: none;
+}
+:root[data-theme="dark"] .intro__climate {
+  --cover-wash: rgb(9 22 32 / 68%);
+  --cover-rule: rgb(218 233 229 / 17%);
+}
 .intro__temperature-map { position: absolute; inset: 0; margin: 0; }
 
 /* Both cover images are 2:1 and share the same landmarks. Project the
@@ -21,37 +37,66 @@
 .intro__temperature--largeHouse { --marker-x: 44%; --marker-y: 65%; --marker-ink: var(--atlas-plum); }
 .intro__temperature--smallHouse { --marker-x: 63.4%; --marker-y: 75.4%; --marker-ink: var(--atlas-teal); }
 .intro__temperature {
-  --pin-length: 12px;
+  --pin-length: 10px;
+  --pin-ink: color-mix(in srgb, var(--marker-ink) 62%, #f3e5ca);
   position: absolute;
   top: var(--marker-y);
   left: var(--marker-x);
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: baseline;
+  column-gap: .5rem;
   transform: translate(-50%, calc(-100% - var(--pin-length)));
-  min-width: 6rem;
-  padding: .38rem .63rem;
-  border: 1px solid var(--marker-ink);
-  border-radius: 6px;
-  background: var(--surface-card);
-  color: var(--text-primary);
-  box-shadow: 0 4px 14px #071b243b;
-  text-align: center;
+  padding: .35rem .56rem;
+  border: 1px solid var(--cover-rule);
+  border-radius: 5px;
+  background: var(--cover-wash);
+  color: var(--cover-ink);
+  box-shadow: var(--cover-shadow);
+  backdrop-filter: var(--cover-filter);
   pointer-events: auto;
 }
-.intro__temperature::before, .intro__temperature::after { content: ""; position: absolute; left: 50%; background: var(--marker-ink); }
-.intro__temperature::before { top: 100%; width: 1px; height: var(--pin-length); }
+.intro__temperature::before, .intro__temperature::after { content: ""; position: absolute; left: 50%; background: var(--pin-ink); }
+.intro__temperature::before { top: 100%; width: 1px; height: var(--pin-length); opacity: .76; }
 .intro__temperature::after {
-  top: calc(100% + var(--pin-length)); width: 8px; height: 8px;
-  transform: translate(-50%, -50%); border: 1px solid var(--surface-card); border-radius: 50%;
+  top: calc(100% + var(--pin-length)); width: 6px; height: 6px;
+  transform: translate(-50%, -50%); border-radius: 50%; box-shadow: 0 0 0 1px #0b211f80;
 }
-.intro__temperature dt { font: 700 .8rem/1.2 "Manrope", sans-serif; }
-.intro__temperature dd { display: grid; gap: .12rem; margin: .11rem 0 0; }
-.intro__temperature-value { font: 600 1.28rem/1.1 "DM Mono", monospace; white-space: nowrap; }
-.intro__temperature-value small, .intro__temperature-status { color: var(--text-secondary); font: 600 .75rem/1.2 "Manrope", sans-serif; }
+.intro__temperature dt { color: var(--cover-caption); font: 650 .82rem/1.2 "Manrope", sans-serif; white-space: nowrap; }
+.intro__temperature dd { display: grid; gap: .12rem; margin: 0; }
+.intro__temperature-value { font: 500 1.16rem/1.12 "DM Mono", monospace; letter-spacing: -.025em; white-space: nowrap; }
+.intro__temperature-value small, .intro__temperature-status { color: var(--cover-caption); font: 600 .75rem/1.2 "Manrope", sans-serif; }
 
 @media (max-width: 640px) {
   /* The portrait crop cannot reliably contain all three landmarks. */
   :root .intro .intro__content { bottom: 100px; }
-  .intro__temperature-map { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; inset: auto 12px 12px; }
-  .intro__temperature { position: relative; inset: auto; min-width: 0; padding: .35rem .2rem; transform: none; }
+  .intro__temperature-map {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    inset: auto 12px 12px;
+    padding-block: .4rem;
+    border: 1px solid var(--cover-rule);
+    border-radius: 7px;
+    background: var(--cover-wash);
+    box-shadow: var(--cover-shadow);
+    backdrop-filter: var(--cover-filter);
+  }
+  .intro__temperature {
+    position: relative;
+    inset: auto;
+    display: block;
+    min-width: 0;
+    padding: .07rem .2rem;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+    text-align: center;
+    transform: none;
+  }
+  .intro__temperature + .intro__temperature { border-inline-start: 1px solid var(--cover-rule); }
   .intro__temperature::before, .intro__temperature::after { display: none; }
+  .intro__temperature dd { margin-top: .16rem; }
   .intro__temperature-value { font-size: 1.05rem; }
 }
