@@ -119,19 +119,20 @@ export async function cancelWorkflowRun(token: string, runId: number) {
 }
 
 const stepLabels: Array<[string, string]> = [
-  ["Legutóbbi közzétett oldal", "Kész oldal visszaállítása"],
-  ["Gyors frissítés előkészítése", "Korábbi adatok visszaállítása"],
+  ["Cloudflare Access ellenőrzése", "A védett cím ellenőrzése"],
+  ["Adatmentes belépési próba", "Belépési próba mérési adatok nélkül"],
+  ["Kész weboldal visszaállítása", "Kész oldal visszaállítása"],
+  ["Védett mérési előzmények visszaállítása", "Korábbi adatok visszaállítása"],
   ["Függőségek", "Adatgyűjtő eszközök előkészítése"],
   ["Kiválasztott hír fordítása", "Kiválasztott hír fordítása"],
   ["Közlekedési és úthelyzeti adatok", "Közlekedési és úthelyzeti adatok lekérése"],
   ["Weboldal build", "Kódváltozás: weboldal összeállítása"],
   ["Friss adatfájlok beillesztése", "Friss adatok beillesztése a kész oldalba"],
   ["Friss Sungrow és Govee adatok", "Sungrow, Govee, ENTSO-E és hírek gyűjtése"],
-  ["Mérési előzmények mentése", "Mérési előzmények mentése"],
   ["pnpm install", "Weboldal függőségeinek előkészítése"],
   ["pnpm build", "Ábrák és oldal összeállítása"],
-  ["upload-pages-artifact", "Új oldal feltöltése"],
   ["Deploy", "Új oldal közzététele"],
+  ["Közzététel és adatvédelem ellenőrzése", "Az új oldal és az adatvédelem ellenőrzése"],
 ];
 
 export async function currentRefreshStep(token: string): Promise<string> {

@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { accessClient, assemblePrivatePublication, checkTarget, inspectWorker, preparePrivatePublication, verifyPrivatePublication, workerTarget } from "../scripts/cloudflare-publication.mjs";
+import { digest } from "../scripts/pages-publication.mjs";
+import { historyAsset, historyKey, restoreHistory, sealHistory } from "../scripts/private-history.mjs";
+
+const target = workerTarget("https://pasztra-tech.example.workers.dev/");
+const key = Buffer.alloc(32, 7);
+const credentials = { clientId: "test-id", clientSecret: "test-secret" };
+const accountId = "0123456789abcdef0123456789abcdef";
+const login = "https://example.cloudflareaccess.com/cdn-cgi/access/login/worker";
+const probeAsset = "data/pasztra-access-check.json";
+
+async function workspace(t) {
+  const dir = await mkdtemp(join(tmpdir(), "pasztra-worker-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+async function put(root, path, value) {
+  const file = join(root, path);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, value);
+}
+
+function worker(routes, { publicPath, rejectsToken, requests = [] } = {}) {
+  return accessClient(target, { ...credentials, fetcher: async (targetUrl, options) => {
+    const path = new URL(targetUrl).pathname.replace(/^\//, "");
+    const headers = new Headers(options.headers);
+    const authenticated = headers.has("CF-Access-Client-Id");
+    requests.push({ path, authenticated });
+    assert.equal(options.redirect, "manual");
+    if (authenticated) {
+      assert.equal(headers.get("CF-Access-Client-Id"), credentials.clientId);
+      assert.equal(headers.get("CF-Access-Client-Secret"), credentials.clientSecret);
+      if (rejectsToken) return Response.redirect(login, 302);
+    } else {
+      assert.equal(headers.has("CF-Access-Client-Secret"), false);
+      if (path !== publicPath) return Response.redirect(login, 302);
+    }
+    return Object.hasOwn(routes, path) ? new Response(routes[path]) : new Response(null, { status: 404 });
+  } });
+}
+
+const canary = { "": "<p>Public-free fixture</p>", [probeAsset]: '{"application":"pasztra-tech","stage":"probe"}' };
+
+test("Worker addresses must be direct HTTPS workers.dev origins", () => {
+  for (const bad of [undefined, "https://example.invalid", "https://example.workers.dev", "https://extra.worker.sub.workers.dev",
+    "https://x@y.z.workers.dev", "https://worker.team.workers.dev/data/", "http://worker.team.workers.dev", "https://worker.team.workers.dev:3000"]) {
+    assert.throws(() => workerTarget(bad), /CLOUDFLARE_WORKER_URL/);
+  }
+  assert.equal(target.name, "pasztra-tech");
+  assert.equal(target.accountSubdomain, "example");
+});
+
+test("the first deploy requires the account to match before producing a harmless probe", async (t) => {
+  const root = await workspace(t), output = join(root, "output");
+  const requests = [];
+  const client = worker({ "": "Hello World!", [probeAsset]: "Hello World!" }, { requests });
+  const config = { root, output, accountId, apiToken: "test-deploy-token" };
+  await assert.rejects(checkTarget(client, { ...config, fetcher: async () => Response.json({
+    success: true, result: { subdomain: "another-account" },
+  }) }), /eltér/);
+  assert.equal(requests.length, 0);
+  await checkTarget(client, { ...config, fetcher: async (url, options) => {
+    assert.equal(new URL(url).hostname, "api.cloudflare.com");
+    assert.equal(options.headers.Authorization, "Bearer test-deploy-token");
+    assert.equal(options.headers["CF-Access-Client-Secret"], undefined);
+    return Response.json({ success: true, result: { subdomain: "example" } });
+  } });
+  assert.match(await readFile(output, "utf8"), /worker_name=pasztra-tech\nbootstrap=true\nprobe_required=true/);
+  assert.match(await readFile(join(root, ".cloudflare-probe", probeAsset), "utf8"), /"stage":"probe"/);
+  await assert.rejects(readFile(join(root, ".cloudflare-probe/data/personal-sensor.json")), { code: "ENOENT" });
+});
+
+test("unauthenticated static JSON or a non-working service token stops the migration", async () => {
+  await assert.rejects(inspectWorker(worker(canary, { publicPath: probeAsset })), /nem kért belépést/);
+  await assert.rejects(inspectWorker(worker(canary, { rejectsToken: true })), /szolgáltatási tokenje nem éri el/);
+  const requests = [];
+  const client = worker(canary, { requests });
+  assert.throws(() => client.authenticated("https://example.invalid"), /másik címre/);
+  assert.equal(requests.length, 0);
+});
+
+test("private collector state is authenticated and restored only with the right key", async (t) => {
+  const from = await workspace(t), empty = await workspace(t);
+  const file = "personal-sensor.json";
+  await put(from, file, '{"temperature":12.3}');
+  await put(from, "sungrow-days/2026-12-10.json", '{"points":[]}');
+  await put(from, "do-not-export.json", '{"type":"unrelated configuration"}');
+  assert.deepEqual(historyKey(key.toString("base64")), key);
+  assert.throws(() => historyKey("123"), /PASZTRA_HISTORY_KEY/);
+  const sealed = await sealHistory(from, key);
+  assert.notDeepEqual(await sealHistory(from, key), sealed);
+  await assert.rejects(restoreHistory(empty, sealed, Buffer.alloc(32, 9)), /nem fejthető/);
+  const tampered = Buffer.from(sealed);
+  tampered[tampered.length - 1] ^= 1;
+  await assert.rejects(restoreHistory(empty, tampered, key), /nem fejthető/);
+  await assert.rejects(readFile(join(empty, file)), { code: "ENOENT" });
+  await restoreHistory(empty, sealed, key);
+  assert.equal(await readFile(join(empty, file), "utf8"), '{"temperature":12.3}');
+  assert.equal(await readFile(join(empty, "sungrow-days/2026-12-10.json"), "utf8"), '{"points":[]}');
+  await assert.rejects(readFile(join(empty, "do-not-export.json")), { code: "ENOENT" });
+});
+
+test("migration reads Pages only after the static probe, then accepts only the protected publication", async (t) => {
+  const root = await workspace(t), next = await workspace(t);
+  const paths = {
+    "data/dashboard-today.json": '{"source":"live","updatedAt":"2026-12-11T12:00:00Z"}',
+    "data/energy-news.json": '{"items":[{"titleHu":"Megőrzött fordítás"}]}',
+    "data/personal-sensor.json": '{"sensorId":"sample","points":[]}',
+  };
+  const manifest = { schemaVersion: 1, files: Object.entries(paths).map(([path, value]) => ({ path, sha256: digest(value) })) };
+  const legacyFetch = async (targetUrl, options) => {
+    const url = new URL(targetUrl);
+    assert.equal(url.origin, "https://owner.github.io");
+    assert.equal(new Headers(options.headers).has("CF-Access-Client-Secret"), false);
+    const path = url.pathname.replace("/site/", "");
+    return path === "publication.json" ? Response.json(manifest) : new Response(paths[path]);
+  };
+  const legacy = { root, key, bootstrap: true, repository: "owner/site", legacyFetch };
+  await assert.rejects(preparePrivatePublication(worker({ "": "Hello World!", [probeAsset]: "Hello World!" }), legacy), /próbája még nem sikerült/);
+  await preparePrivatePublication(worker(canary), { ...legacy, translation: true });
+  assert.match(await readFile(join(root, "public/config.js"), "utf8"), /mode: "live"/);
+  await put(root, "dist/index.html", "<p>Védett dashboard</p>");
+  await put(root, ".data-history/personal-sensor.json", '{"archive":"minta"}');
+  const release = await assemblePrivatePublication({ root, commit: "abc123", key });
+  const routes = {
+    "": "<p>Védett dashboard</p>", ...paths,
+    [probeAsset]: await readFile(join(root, "dist", probeAsset)),
+    [historyAsset]: await readFile(join(root, "dist", historyAsset)),
+    "publication.json": JSON.stringify(release),
+  };
+  await assert.rejects(verifyPrivatePublication(worker(routes, { publicPath: "data/personal-sensor.json" }), { root }), /nem kért belépést/);
+  await verifyPrivatePublication(worker(routes), { root });
+  const privateRun = {
+    root: next, key, bootstrap: false, translation: true,
+    legacyFetch: () => { throw new Error("The old public site must not be used"); },
+  };
+  await assert.rejects(preparePrivatePublication(worker({ ...routes, [historyAsset]: Buffer.from("wrong") }), privateRun), /eltér a közzétételi jegyzéktől/);
+  await preparePrivatePublication(worker(routes), privateRun);
+  assert.equal(await readFile(join(next, ".data-history/personal-sensor.json"), "utf8"), '{"archive":"minta"}');
+  assert.match(await readFile(join(next, "public/data/energy-news.json"), "utf8"), /Megőrzött fordítás/);
+});

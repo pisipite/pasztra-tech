@@ -1,4 +1,4 @@
-name: Deploy to GitHub Pages
+name: Deploy to Cloudflare Workers
 run-name: ${{ inputs.translate_news_url != '' && 'Hírfordítás' || github.event_name == 'push' && 'Weboldal frissítése' || 'Adatfrissítés' }}
 
 on:
@@ -20,8 +20,10 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
+
+env:
+  CLOUDFLARE_WORKER_URL: ${{ vars.CLOUDFLARE_WORKER_URL }}
+  WRANGLER_VERSION: "4.171.0"
 
 concurrency:
   group: pages
@@ -35,47 +37,69 @@ jobs:
     # Use a fixed, supported image while hosted-runner allocation is unstable.
     runs-on: ubuntu-22.04
     timeout-minutes: 25
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Legutóbbi közzétett oldal
+      - name: Cloudflare Access ellenőrzése
+        id: target
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          PASZTRA_HISTORY_KEY: ${{ secrets.PASZTRA_HISTORY_KEY }}
+        run: node scripts/cloudflare-publication.mjs check
+      # Prove that the actual static asset router is also protected before uploading any data.
+      - name: Adatmentes belépési próba közzététele
+        if: steps.target.outputs.probe_required == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          WORKER_NAME: ${{ steps.target.outputs.worker_name }}
+        run: npm exec --yes --package="wrangler@$WRANGLER_VERSION" -- wrangler deploy --name "$WORKER_NAME" --assets ./.cloudflare-probe
+      - name: Kész weboldal visszaállítása
+        id: shell
         uses: actions/cache/restore@v4
         with:
           path: dist
-          key: pages-publication-v1-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: pages-publication-v1-
-      - name: Gyors frissítés előkészítése
-        id: publication
-        env:
-          PAGES_BASE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
-          NEWS_TRANSLATION_URL: ${{ inputs.translate_news_url }}
-        run: node scripts/pages-publication.mjs prepare
+          key: cloudflare-shell-ubuntu22-v1-${{ github.sha }}
       # Only a rebuild or the transport collector needs npm packages.
       - name: Függőségek gyorsítótára
-        if: steps.publication.outputs.build_required == 'true' || inputs.translate_news_url == ''
+        if: steps.shell.outputs.cache-hit != 'true' || inputs.translate_news_url == ''
         id: dependencies
         uses: actions/cache@v4
         with:
           path: node_modules
           key: dependencies-ubuntu22-node22-v1-${{ hashFiles('pnpm-lock.yaml', 'package.json') }}
       - uses: pnpm/action-setup@v4
-        if: (steps.publication.outputs.build_required == 'true' || inputs.translate_news_url == '') && steps.dependencies.outputs.cache-hit != 'true'
+        if: (steps.shell.outputs.cache-hit != 'true' || inputs.translate_news_url == '') && steps.dependencies.outputs.cache-hit != 'true'
       - name: Függőségek telepítése
-        if: (steps.publication.outputs.build_required == 'true' || inputs.translate_news_url == '') && steps.dependencies.outputs.cache-hit != 'true'
+        if: (steps.shell.outputs.cache-hit != 'true' || inputs.translate_news_url == '') && steps.dependencies.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile
+      - name: Weboldal build
+        if: steps.shell.outputs.cache-hit != 'true'
+        run: |
+          node node_modules/typescript/bin/tsc -b
+          node node_modules/vite/bin/vite.js build
+      # Save only the repo-built shell, before any private data is restored or collected.
+      - name: Kód gyorsítótárazása, élő adatok nélkül
+        if: steps.shell.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: dist
+          key: cloudflare-shell-ubuntu22-v1-${{ github.sha }}
       - name: GoSungrow gyorsítótár
         if: inputs.translate_news_url == ''
         uses: actions/cache@v4
         with:
           path: ~/gosungrow
           key: gosungrow-encryption-v3.0.7-linux-amd64
-      - name: Mérési előzmények
-        if: inputs.translate_news_url == ''
+      - name: Korábbi mérési gyorsítótár átvétele az első közzétételhez
+        if: steps.target.outputs.bootstrap == 'true'
         uses: actions/cache/restore@v4
         with:
           path: .data-history
@@ -83,6 +107,14 @@ jobs:
           restore-keys: |
             measurement-history-
             govee-history-
+      - name: Védett mérési előzmények visszaállítása
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          PASZTRA_HISTORY_KEY: ${{ secrets.PASZTRA_HISTORY_KEY }}
+          CLOUDFLARE_BOOTSTRAP: ${{ steps.target.outputs.bootstrap }}
+          NEWS_TRANSLATION_URL: ${{ inputs.translate_news_url }}
+        run: node scripts/cloudflare-publication.mjs prepare
       - name: Friss Sungrow és Govee adatok
         if: inputs.translate_news_url == ''
         env:
@@ -101,7 +133,6 @@ jobs:
           TUYA_DEVICE_ID: ${{ secrets.TUYA_DEVICE_ID }}
           ENTSOE_SECURITY_TOKEN: ${{ secrets.ENTSOE_SECURITY_TOKEN }}
           ENTSOE_HISTORY_START: "2025-01-01"
-          CLIMATE_HISTORY_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/govee-history.json
           CO2_KG_PER_KWH: ${{ vars.CO2_KG_PER_KWH }}
           SOLAR_LATITUDE: ${{ secrets.SOLAR_LATITUDE }}
           SOLAR_LONGITUDE: ${{ secrets.SOLAR_LONGITUDE }}
@@ -112,24 +143,14 @@ jobs:
           ERM_ZAPAD_ITN: ${{ secrets.ERM_ZAPAD_ITN }}
           ERM_ZAPAD_POD: ${{ secrets.ERM_ZAPAD_POD }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          ENERGY_NEWS_HISTORY_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/energy-news.json
-          AIR_QUALITY_HISTORY_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/air-quality.json
           SUNGROW_DAY_HISTORY_DAYS: 31
         run: bash scripts/fetch-live-data.sh
-      # Save collected measurements even when a later build/deployment fails.
-      - name: Mérési előzmények mentése
-        if: inputs.translate_news_url == ''
-        uses: actions/cache/save@v4
-        with:
-          path: .data-history
-          key: measurement-history-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Közlekedési és úthelyzeti adatok
         if: inputs.translate_news_url == ''
         # A collector-wide failure must not discard the restored last snapshot.
         continue-on-error: true
         env:
           TOMTOM_API_KEY: ${{ secrets.TOMTOM_API_KEY }}
-          TRANSPORT_HISTORY_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/data/transport-live.json
         run: node scripts/transport-collect.mjs
       - name: Kiválasztott hír fordítása
         if: inputs.translate_news_url != ''
@@ -137,31 +158,18 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           NEWS_TRANSLATION_URL: ${{ inputs.translate_news_url }}
         run: node scripts/translate-news.mjs
-      - name: Weboldal build
-        if: steps.publication.outputs.build_required == 'true'
-        run: |
-          node node_modules/typescript/bin/tsc -b
-          node node_modules/vite/bin/vite.js build
       - name: Friss adatfájlok beillesztése
-        run: node scripts/pages-publication.mjs assemble
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        id: pages-artifact
-        with:
-          path: dist
-      # Reuse this runner: a successful build must not wait for a second one.
-      - name: Deploy
-        id: deployment
-        timeout-minutes: 11
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-          PAGES_ARTIFACT_ID: ${{ steps.pages-artifact.outputs.artifact_id }}
-        # Use the uploaded ID directly; an immediate name lookup can return empty.
-        run: node scripts/pages-deploy.mjs
-      # Never use an un-published snapshot as the next refresh's starting point.
-      - name: Közzétett oldal mentése
-        uses: actions/cache/save@v4
-        continue-on-error: true
-        with:
-          path: dist
-          key: pages-publication-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          PASZTRA_HISTORY_KEY: ${{ secrets.PASZTRA_HISTORY_KEY }}
+        run: node scripts/cloudflare-publication.mjs assemble
+      - name: Deploy Cloudflare Workers
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          WORKER_NAME: ${{ steps.target.outputs.worker_name }}
+        run: npm exec --yes --package="wrangler@$WRANGLER_VERSION" -- wrangler deploy --name "$WORKER_NAME"
+      - name: Közzététel és adatvédelem ellenőrzése
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: node scripts/cloudflare-publication.mjs verify

@@ -1,0 +1,6 @@
+/data/*
+  Cache-Control: private, no-store
+/publication.json
+  Cache-Control: private, no-store
+/private-history.bin
+  Cache-Control: private, no-store

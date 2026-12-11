@@ -6,23 +6,23 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { addCalendarDays, dateKey } from "../shared/timeZone.mjs";
 
-const manifestName = "publication.json";
+export const manifestName = "publication.json";
 const schemaVersion = 1;
 // Geographical boundaries and other repo-owned assets are NOT runtime data:
 // restoring them over a code update would undo the user's changes.
 const dataPathPattern = /^data\/(dashboard-(today|7d|30d|year|day-\d{4}-\d{2}-\d{2})|govee-history|bulgaria-energy-mix|energy-news|air-quality|personal-sensor|transport-live)\.json$/;
-const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+export const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
 async function readJson(path) {
   try { return JSON.parse(await readFile(path, "utf8")); }
   catch (error) { if (error.code === "ENOENT") return null; throw error; }
 }
 
-function validateManifest(manifest) {
+export function validateManifest(manifest) {
   if (manifest?.schemaVersion !== schemaVersion || !Array.isArray(manifest.files) || manifest.files.length > 10_000) throw new Error("Érvénytelen publikációs jegyzék.");
   const paths = new Set();
   for (const file of manifest.files) {
-    if (!dataPathPattern.test(file.path) || !/^[a-f0-9]{64}$/.test(file.sha256) || paths.has(file.path)) throw new Error("Érvénytelen adatfájl a publikációs jegyzékben.");
+    if (!file || !dataPathPattern.test(file.path) || !/^[a-f0-9]{64}$/.test(file.sha256) || paths.has(file.path)) throw new Error("Érvénytelen adatfájl a publikációs jegyzékben.");
     paths.add(file.path);
   }
 }
@@ -61,11 +61,12 @@ async function publicJson(baseUrl, path, fetcher) {
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Előző közzététel nem érhető el (${response.status}, ${path}).`);
   const bytes = Buffer.from(await response.arrayBuffer());
-  JSON.parse(bytes.toString("utf8"));
+  try { JSON.parse(bytes.toString("utf8")); }
+  catch { throw new Error(`Érvénytelen JSON a korábbi közzétételben: ${path}.`); }
   return bytes;
 }
 
-async function restorePublishedData(baseUrl, publicDir, fetcher, manifestBytes = undefined) {
+export async function restorePublishedData(baseUrl, publicDir, fetcher, manifestBytes = undefined) {
   if (manifestBytes === undefined) manifestBytes = await publicJson(baseUrl, manifestName, fetcher);
   if (manifestBytes) {
     const manifest = JSON.parse(manifestBytes.toString("utf8"));
@@ -109,6 +110,14 @@ async function restorePublishedData(baseUrl, publicDir, fetcher, manifestBytes =
   }
 }
 
+export async function configurePublication(publicDir, translation) {
+  const dashboard = await readJson(resolve(publicDir, "data/dashboard-today.json"));
+  if (dashboard && dashboard.source !== "demo") {
+    await writeFile(resolve(publicDir, "config.js"), 'window.SOLAR_HOME_CONFIG = { mode: "live", endpoint: "./data/dashboard-{range}.json", refreshSeconds: 300 };\n');
+  }
+  if (translation && !await readJson(resolve(publicDir, "data/energy-news.json"))) throw new Error("A fordításhoz nincs visszaállítható hírfolyam; előbb adatfrissítés szükséges.");
+}
+
 export async function preparePublication({ root = process.cwd(), commit = process.env.GITHUB_SHA, event = process.env.GITHUB_EVENT_NAME, baseUrl = process.env.PAGES_BASE_URL, translation = Boolean(process.env.NEWS_TRANSLATION_URL), fetcher = fetch } = {}) {
   const dist = resolve(root, "dist");
   const publicDir = resolve(root, "public");
@@ -138,11 +147,7 @@ export async function preparePublication({ root = process.cwd(), commit = proces
   } else if (baseUrl) {
     await restorePublishedData(baseUrl, publicDir, fetcher);
   }
-  const dashboard = await readJson(resolve(publicDir, "data/dashboard-today.json"));
-  if (dashboard && dashboard.source !== "demo") {
-    await writeFile(resolve(publicDir, "config.js"), 'window.SOLAR_HOME_CONFIG = { mode: "live", endpoint: "./data/dashboard-{range}.json", refreshSeconds: 300 };\n');
-  }
-  if (translation && !await readJson(resolve(publicDir, "data/energy-news.json"))) throw new Error("A fordításhoz nincs visszaállítható hírfolyam; előbb adatfrissítés szükséges.");
+  await configurePublication(publicDir, translation);
   const buildRequired = event === "push" || !reusable;
   if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `build_required=${buildRequired}\n`);
   console.log(buildRequired ? "Weboldal-build szükséges (kódváltozás vagy hiányzó gyorsítótár)." : "A kész weboldal újrahasználható; build kihagyva.");

@@ -1,8 +1,8 @@
 # Napfény / Otthon
 
-Reszponzív, GitHub Pagesre kész webes dashboard Sungrow napelem- és Govee thermo-hygrometer adatokhoz.
+Reszponzív otthoni dashboard, Cloudflare Access mögött közzétett mérési adatokkal.
 
-Az oldal címét a repository **Settings → Pages** felülete mutatja; a dokumentáció szándékosan nem hivatkozik rá közvetlenül.
+Az oldal címét a **Workers & Pages** felületen találod; a dokumentáció nem tartalmazza a konkrét címet.
 
 ## Helyi futtatás
 
@@ -11,25 +11,21 @@ pnpm install
 pnpm dev
 ```
 
-## GitHub Pages
+## Közzététel és adatfrissítés
 
-A `.github/workflows/deploy-pages.yml` minden `main` ágra küldött változtatás után teljes buildet készít. A 20 percenkénti és a kézi adatfrissítés a már elkészült oldalt használja, csak az adatfájlokat cseréli ki. A GitHub ütemezése és a futtatógépek elérhetősége miatt a tényleges frissítés késhet. A GitHub repository **Settings → Pages → Source** beállításánál válaszd a **GitHub Actions** lehetőséget.
+A GitHub Actions a mérési adatokat a **Cloudflare Access** által védett Workerre teszi közzé. Az e-mailes belépés az oldalra és a közvetlen adatfájlokra is vonatkozik. A [Cloudflare útmutató](docs/cloudflare.md) tartalmazza a beállításokat és a régi Pages oldal biztonságos lekapcsolását.
 
-Az adatgyűjtés, az összeállítás és a közzététel ugyanazon a futtatón történik. A szokásos frissítések megvárják az aktív futást; csak kódfrissítés vagy a kézi `force_refresh` helyreállítás szakítja meg azt. A mérési előzmények már a közzététel előtt a gyorsítótárba kerülnek, így egy későbbi közzétételi hiba nem akadályozza meg a mentésüket.
+A `.github/workflows/deploy-pages.yml` neve a kézi frissítőgomb miatt változatlan. A 20 percenkénti frissítés megvárja az aktív futást; csak kódfrissítés vagy a kézi `force_refresh` helyreállítás szakíthatja meg. A GitHub ütemezése és a futtatógépek elérhetősége miatt a tényleges frissítés késhet.
 
 ### Gyors frissítési útvonalak
 
-- **Kódváltozás:** adatgyűjtés → TypeScript/Vite build → Pages-közzététel.
-- **Adatfrissítés:** kész oldal visszaállítása → adatgyűjtés → JSON-fájlok cseréje → Pages-közzététel. Nincs TypeScript/Vite build; a függőségeket is újrahasználja.
-- **Cikkfordítás:** kész oldal és hírfolyam visszaállítása → csak a kért cikk fordítása → Pages-közzététel. Nem kér le újra híreket, szenzorokat, időjárást vagy közlekedést; normál esetben függőséget sem telepít.
+- **Kódváltozás:** TypeScript/Vite build → védett előzmények visszaállítása → adatgyűjtés → Cloudflare-közzététel.
+- **Adatfrissítés:** kész oldal és védett előzmények visszaállítása → adatgyűjtés → JSON-fájlok cseréje → Cloudflare-közzététel. Változatlan kódnál nincs új build.
+- **Cikkfordítás:** kész oldal és hírfolyam visszaállítása → csak a kért cikk fordítása → Cloudflare-közzététel. Nem kér le újra híreket, szenzorokat vagy közlekedési adatokat.
 
-Az első futáskor, új kódverziónál vagy hiányzó/sérült weboldal-gyorsítótárnál teljes build szükséges. A `dist` pillanatképe **csak sikeres közzététel után** kerül gyorsítótárba. Az ellenőrzőösszeges `publication.json` jegyzék alapján a korábbi publikus adatok gyorsítótár nélkül is visszaállíthatók; hiányos visszaállításnál a folyamat nem publikál üres adatállományt. A repositoryban kezelt térképfájlokat a visszaállítás nem írja felül.
+A GitHub-gyorsítótárba az **élő mérések nélkül** készített build kerül. Az utolsó sikeres közzététel adatfájljai és a külön titkosított gyűjtési előzmények a védett címen maradnak. Hiányos vagy sérült visszaállításnál a folyamat leáll; nem publikál üres adatállományt. A repositoryban kezelt térképfájlokat a visszaállítás nem írja felül.
 
-A Pages artifact feltöltése és a deploy továbbra is szükséges: ez nem külön adat-API. Emiatt a GitHub várakozási ideje nem szűnik meg, de a felesleges újraépítés és fordításkori teljes adatgyűjtés igen. Új szolgáltatás, secret vagy jogosultság nem szükséges.
-
-A közzététel a feltöltési lépésből kapott `artifact_id` értékét közvetlenül használja a GitHub Pages API-ban. Nem keresi újra név alapján a csomagot: a GitHub átmenetileg üres listája így nem okoz `No artifacts named "github-pages"` hibát. Az OIDC-hitelesítés és a `github-pages` környezet védelme megmarad. Csak az állapotlekérdezés próbálkozik újra átmeneti hibánál; a közzététel indítását nem ismétli meg vakon. A 10 perces időkorlát vagy megszakítás a már azonosított függő közzétételt is megpróbálja leállítani. GitHub-szolgáltatáskiesést ez nem tud kiküszöbölni.
-
-Kapcsolódó fájlok: `scripts/pages-publication.mjs` (visszaállítás és összeállítás), `scripts/pages-deploy.mjs` (azonosító-alapú Pages-közzététel), `scripts/translate-news.mjs` (célzott fordítás), `scripts/retained-data.mjs` (hibatűrő adatösszefésülés), `src/githubRefresh.ts` (böngészős követés). Ellenőrzés: `pnpm test`, `pnpm lint`, `pnpm build`.
+Kapcsolódó fájlok: `wrangler.jsonc` (Cloudflare-célbeállítások), `scripts/cloudflare-publication.mjs` (Access-próba és közzététel), `scripts/pages-publication.mjs` (adatjegyzék és visszaállítás), `scripts/private-history.mjs` (előzmények titkosítása), `src/githubRefresh.ts` (böngészős követés). Ellenőrzés: `pnpm test`, `pnpm lint`, `pnpm build`.
 
 ## Élő adatok
 

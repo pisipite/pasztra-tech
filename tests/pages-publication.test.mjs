@@ -128,7 +128,7 @@ test("translation without a recoverable feed fails instead of publishing an empt
   await assert.rejects(preparePublication({ root, commit, translation: true, fetcher: noNetwork }), /nincs visszaállítható hírfolyam/);
 });
 
-test("workflow keeps collection/build conditional and caches only after deployment", async () => {
+test("Cloudflare workflow caches only the code before restoring or collecting data", async () => {
   const require = createRequire(import.meta.resolve("eslint"));
   const { load } = require("js-yaml");
   const workflow = load(await readFile(new URL("../.github/workflows/deploy-pages.yml", import.meta.url), "utf8"));
@@ -137,14 +137,23 @@ test("workflow keeps collection/build conditional and caches only after deployme
   assert.equal(findRun("scripts/fetch-live-data.sh").if, "inputs.translate_news_url == ''");
   assert.equal(findRun("scripts/transport-collect.mjs").if, "inputs.translate_news_url == ''");
   assert.equal(findRun("scripts/translate-news.mjs").if, "inputs.translate_news_url != ''");
-  assert.equal(findRun("vite.js build").if, "steps.publication.outputs.build_required == 'true'");
-  assert.ok(steps.findIndex((step) => step.name === "Közzétett oldal mentése") > steps.findIndex((step) => step.id === "deployment"));
-  const upload = steps.find((step) => step.uses?.startsWith("actions/upload-pages-artifact@"));
-  const deploy = steps.find((step) => step.id === "deployment");
-  assert.equal(upload.id, "pages-artifact");
-  assert.equal(deploy.env.PAGES_ARTIFACT_ID, "${{ steps.pages-artifact.outputs.artifact_id }}");
-  assert.equal(deploy.run, "node scripts/pages-deploy.mjs");
-  assert.equal(deploy["continue-on-error"], undefined);
-  assert.equal(steps.filter((step) => step.run?.includes("scripts/pages-deploy.mjs")).length, 1);
-  assert.deepEqual(workflow.permissions, { contents: "read", pages: "write", "id-token": "write" });
+  assert.equal(findRun("vite.js build").if, "steps.shell.outputs.cache-hit != 'true'");
+  const shell = steps.find((step) => step.uses === "actions/cache/save@v4");
+  assert.equal(shell.with.path, "dist");
+  assert.ok(steps.indexOf(findRun("vite.js build")) < steps.indexOf(shell));
+  assert.ok(steps.indexOf(shell) < steps.indexOf(findRun("cloudflare-publication.mjs prepare")));
+  const history = steps.find((step) => step.with?.path === ".data-history");
+  assert.equal(history.uses, "actions/cache/restore@v4");
+  assert.equal(history.if, "steps.target.outputs.bootstrap == 'true'");
+  assert.equal(steps.some((step) => /upload.*artifact|configure-pages/.test(step.uses ?? "")), false);
+  assert.equal(steps.some((step) => /\.github\.io|pages-deploy\.mjs/.test(step.run ?? "")), false);
+  const deployments = steps.filter((step) => step.run?.includes("wrangler deploy"));
+  assert.equal(deployments.length, 2);
+  assert.equal(deployments[0].if, "steps.target.outputs.probe_required == 'true'");
+  assert.match(deployments[0].run, /--assets \.\/\.cloudflare-probe/);
+  assert.ok(steps.indexOf(deployments[0]) < steps.indexOf(findRun("cloudflare-publication.mjs prepare")));
+  assert.ok(steps.indexOf(findRun("cloudflare-publication.mjs assemble")) < steps.indexOf(deployments[1]));
+  assert.ok(steps.indexOf(deployments[1]) < steps.indexOf(findRun("cloudflare-publication.mjs verify")));
+  assert.equal(workflow.on.schedule[0].cron, "17,37,57 * * * *");
+  assert.deepEqual(workflow.permissions, { contents: "read" });
 });

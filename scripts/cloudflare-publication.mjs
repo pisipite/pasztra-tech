@@ -1,0 +1,209 @@
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { assemblePublication, configurePublication, digest, manifestName, restorePublishedData, validateManifest } from "./pages-publication.mjs";
+import { historyAsset, historyKey, maxHistoryAssetBytes, restoreHistory, sealHistory } from "./private-history.mjs";
+
+const probeAsset = "data/pasztra-access-check.json";
+const dashboardAsset = "data/dashboard-today.json";
+const probeDirectory = ".cloudflare-probe";
+const userAgent = "Pasztra-Publication/1.0";
+const dnsLabel = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+const workerHost = new RegExp(`^(${dnsLabel})\\.(${dnsLabel})\\.workers\\.dev$`);
+
+export function workerTarget(raw) {
+  let url;
+  try { url = new URL(raw?.trim()); } catch { /* Missing or malformed variable. */ }
+  const match = url && workerHost.exec(url.hostname);
+  if (!match || url.protocol !== "https:" || url.port || url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
+    throw new Error("A CLOUDFLARE_WORKER_URL a Worker pontos, https://név.fiók.workers.dev formájú címe legyen.");
+  }
+  const [, name, accountSubdomain] = match;
+  return { url, name, accountSubdomain };
+}
+
+function freshRequest(options = {}) {
+  return { ...options, redirect: "manual", cache: "no-store", signal: options.signal ?? AbortSignal.timeout(30_000) };
+}
+
+export function accessClient(target, { clientId, clientSecret, fetcher = fetch }) {
+  if (!clientId?.trim() || !clientSecret?.trim()) throw new Error("Hiányzik a CF_ACCESS_CLIENT_ID vagy a CF_ACCESS_CLIENT_SECRET.");
+  const request = (path, options, authenticate) => {
+    const url = new URL(path, target.url);
+    if (url.origin !== target.url.origin) throw new Error("A Cloudflare Access token másik címre nem küldhető.");
+    if (!url.searchParams.has("snapshot")) url.searchParams.set("snapshot", String(Date.now()));
+    const headers = { "User-Agent": userAgent, Accept: "text/html, application/json;q=0.9, */*;q=0.8" };
+    if (authenticate) {
+      headers["CF-Access-Client-Id"] = clientId.trim();
+      headers["CF-Access-Client-Secret"] = clientSecret.trim();
+    }
+    return fetcher(url, { ...freshRequest(options), headers });
+  };
+  return {
+    target,
+    anonymous: (path) => request(path, {}, false),
+    authenticated: (path, options) => request(path, options, true),
+  };
+}
+
+export async function verifyWorkerAccount(target, { accountId, apiToken, fetcher = fetch }) {
+  if (!/^[a-f0-9]{32}$/i.test(accountId ?? "") || !apiToken?.trim()) {
+    throw new Error("Hiányzó vagy hibás CLOUDFLARE_ACCOUNT_ID, illetve CLOUDFLARE_API_TOKEN.");
+  }
+  // Verify the domain before sending Access credentials or uploading to a Worker.
+  const response = await fetcher(`https://api.cloudflare.com/client/v4/accounts/${accountId}/workers/subdomain`, {
+    ...freshRequest(),
+    headers: { Authorization: `Bearer ${apiToken.trim()}`, "User-Agent": userAgent },
+  });
+  if (!response.ok) throw new Error(`A Workers-fiók nem ellenőrizhető (HTTP ${response.status}).`);
+  const info = await response.json();
+  if (!info.success || info.result?.subdomain !== target.accountSubdomain) {
+    throw new Error("A workers.dev cím eltér a megadott Cloudflare-fiók aldomainjétől.");
+  }
+}
+
+function isAccessLogin(response, target) {
+  if (![301, 302, 303, 307, 308].includes(response.status)) return false;
+  const location = response.headers.get("location");
+  if (!location) return false;
+  try {
+    const url = new URL(location, target.url);
+    return url.protocol === "https:" && (url.origin === target.url.origin || url.hostname.endsWith(".cloudflareaccess.com"))
+      && (url.pathname === "/cdn-cgi/access/login" || url.pathname.startsWith("/cdn-cgi/access/login/"));
+  } catch { return false; }
+}
+
+async function protectedResponse(client, path, { allowMissing = false } = {}) {
+  const anonymous = await client.anonymous(path);
+  await anonymous.body?.cancel();
+  if (!isAccessLogin(anonymous, client.target)) {
+    throw new Error(`A Cloudflare Access nem kért belépést ezen az útvonalon (${path}, HTTP ${anonymous.status}). Ellenőrizd az All traffic beállítást.`);
+  }
+  const authorized = await client.authenticated(path);
+  if (!authorized.ok && !(allowMissing && authorized.status === 404)) {
+    await authorized.body?.cancel();
+    throw new Error(`A GitHub szolgáltatási tokenje nem éri el ezt az útvonalat (${path}, HTTP ${authorized.status}). Ellenőrizd a Service Auth szabályt.`);
+  }
+  return authorized;
+}
+
+const isHelloWorld = (value) => /^Hello,? world[!.]?$/i.test(value.trim());
+const probe = (stage) => ({ application: "pasztra-tech", stage });
+
+export async function inspectWorker(client) {
+  const landing = await protectedResponse(client, "/");
+  const marker = await protectedResponse(client, probeAsset, { allowMissing: true });
+  const markerText = await marker.text();
+  if ((marker.status === 404 || isHelloWorld(markerText)) && isHelloWorld(await landing.text())) return { stage: "placeholder" };
+  await landing.body?.cancel().catch(() => undefined);
+  let parsed;
+  try { parsed = JSON.parse(markerText); } catch { /* Not a recognized Pasztra deployment. */ }
+  if (parsed?.application === "pasztra-tech" && parsed.stage === "probe") return { stage: "probe" };
+  if (parsed?.application !== "pasztra-tech" || parsed.stage !== "live") throw new Error("A cél nem Pasztra-közzététel vagy Hello World próba-Worker.");
+  const response = await protectedResponse(client, manifestName);
+  const manifestBytes = Buffer.from(await response.arrayBuffer());
+  let manifest;
+  try { manifest = JSON.parse(manifestBytes.toString("utf8")); } catch { throw new Error("Érvénytelen Cloudflare közzétételi jegyzék."); }
+  validateManifest(manifest);
+  if (!manifest.files.some(({ path }) => path === dashboardAsset)) throw new Error("Hiányzik az energiaadat a védett közzétételi jegyzékből.");
+  return { stage: "live", manifest, manifestBytes };
+}
+
+async function writeProbe(directory, stage) {
+  const file = resolve(directory, probeAsset);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, `${JSON.stringify(probe(stage))}\n`);
+}
+
+export async function checkTarget(client, { root = process.cwd(), output, accountId, apiToken, fetcher } = {}) {
+  await verifyWorkerAccount(client.target, { accountId, apiToken, fetcher });
+  const { stage } = await inspectWorker(client);
+  if (stage === "placeholder") {
+    const directory = resolve(root, probeDirectory);
+    await writeProbe(directory, "probe");
+    await writeFile(resolve(directory, "index.html"), "<!doctype html><meta charset=utf-8><title>Pasztra próba</title><p>Belépési próbaoldal. Nem tartalmaz mérési adatot.</p>");
+  }
+  if (output) await appendFile(output, `worker_name=${client.target.name}\nbootstrap=${stage !== "live"}\nprobe_required=${stage === "placeholder"}\n`);
+  console.log(`Cloudflare Access ellenőrizve · ${stage}.`);
+}
+
+function legacyPagesUrl(repository) {
+  const match = /^([a-z0-9][a-z0-9-]*)\/([a-z0-9_][a-z0-9_.-]*)$/i.exec(repository ?? "");
+  if (!match) throw new Error("A régi GitHub Pages címe nem állapítható meg.");
+  return `https://${match[1]}.github.io/${match[2]}/`;
+}
+
+export async function preparePrivatePublication(client, {
+  root = process.cwd(), key, bootstrap, repository, translation = false, legacyFetch = fetch,
+} = {}) {
+  const state = await inspectWorker(client);
+  const publicDir = resolve(root, "public");
+  if (state.stage === "probe" && bootstrap) {
+    // One-time import only. Never pass Cloudflare headers to the old public site.
+    await restorePublishedData(legacyPagesUrl(repository), publicDir, (url, options) => legacyFetch(url, freshRequest(options)));
+    try {
+      const dashboard = JSON.parse(await readFile(resolve(publicDir, dashboardAsset), "utf8"));
+      if (!dashboard?.source || dashboard.source === "demo") throw new Error();
+    }
+    catch { throw new Error("A régi oldal mérései nem állíthatók vissza. A GitHub Pages maradjon elérhető az első sikeres költözésig."); }
+  } else if (state.stage === "live") {
+    const expected = Array.isArray(state.manifest.shellFiles)
+      ? state.manifest.shellFiles.find((file) => file?.path === historyAsset)?.sha256 : undefined;
+    const archived = await protectedResponse(client, historyAsset);
+    if (Number(archived.headers.get("content-length")) > maxHistoryAssetBytes) {
+      await archived.body?.cancel();
+      throw new Error("Túl nagy a védett mérési csomag.");
+    }
+    const bytes = Buffer.from(await archived.arrayBuffer());
+    if (!expected || digest(bytes) !== expected) throw new Error("A védett mérési csomag hiányzik vagy eltér a közzétételi jegyzéktől.");
+    await restoreHistory(resolve(root, ".data-history"), bytes, key);
+    await restorePublishedData(client.target.url.href, publicDir, client.authenticated, state.manifestBytes);
+  } else {
+    throw new Error("A statikus JSON belépési próbája még nem sikerült; mérési adat nem kerül feltöltésre.");
+  }
+  await configurePublication(publicDir, translation);
+  console.log(state.stage === "live" ? "A védett mérési előzmények visszaálltak." : "A régi oldal mérési előzményei visszaálltak.");
+}
+
+export async function assemblePrivatePublication({ root = process.cwd(), commit, key } = {}) {
+  const dist = resolve(root, "dist");
+  await writeFile(resolve(dist, historyAsset), await sealHistory(resolve(root, ".data-history"), key));
+  await writeProbe(dist, "live");
+  return assemblePublication({ root, commit });
+}
+
+export async function verifyPrivatePublication(client, { root = process.cwd() } = {}) {
+  const localManifest = JSON.parse(await readFile(resolve(root, "dist", manifestName), "utf8"));
+  const state = await inspectWorker(client);
+  if (state.stage !== "live" || state.manifest.publishedAt !== localManifest.publishedAt || state.manifest.buildCommit !== localManifest.buildCommit) {
+    throw new Error("Az új közzététel jegyzéke még nem látható a védett címen.");
+  }
+  const data = state.manifest.files.filter(({ path }) => [dashboardAsset, "data/personal-sensor.json"].includes(path));
+  for (const path of [historyAsset, ...data.map((file) => file.path)]) {
+    const result = await protectedResponse(client, path);
+    await result.body?.cancel();
+  }
+  console.log("Az új oldal, az adat-JSON-ok és az előzménycsomag csak hitelesítéssel érhetők el.");
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  const command = process.argv[2];
+  if (command === "assemble") {
+    await assemblePrivatePublication({ commit: process.env.GITHUB_SHA, key: historyKey() });
+  } else {
+    const target = workerTarget(process.env.CLOUDFLARE_WORKER_URL);
+    const client = accessClient(target, { clientId: process.env.CF_ACCESS_CLIENT_ID, clientSecret: process.env.CF_ACCESS_CLIENT_SECRET });
+    if (command === "check") {
+      historyKey();
+      await checkTarget(client, {
+        accountId: process.env.CLOUDFLARE_ACCOUNT_ID, apiToken: process.env.CLOUDFLARE_API_TOKEN, output: process.env.GITHUB_OUTPUT,
+      });
+    } else if (command === "prepare") {
+      await preparePrivatePublication(client, {
+        key: historyKey(), bootstrap: process.env.CLOUDFLARE_BOOTSTRAP === "true",
+        repository: process.env.GITHUB_REPOSITORY, translation: Boolean(process.env.NEWS_TRANSLATION_URL),
+      });
+    } else if (command === "verify") await verifyPrivatePublication(client);
+    else throw new Error("Használat: node scripts/cloudflare-publication.mjs check|prepare|assemble|verify");
+  }
+}
