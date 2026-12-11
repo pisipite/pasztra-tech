@@ -16,7 +16,7 @@ const dateUrl = await moduleUrl("../src/dateUtils.ts", { "./timeZone": timeUrl }
 const sensorUrl = await moduleUrl("../src/blocks/personal-sensor/sensorData.ts", {
   "../../timeZone": timeUrl, "../../dateUtils": dateUrl, "../../../shared/climateValidity.mjs": climateUrl,
 });
-const { sensorChartData, recentSensorTrend, thermostatSensorPoints, goveeSensorPoints, sensorChartReadout } = await import(sensorUrl);
+const { currentTemperatures, sensorChartData, recentSensorTrend, thermostatSensorPoints, goveeSensorPoints, sensorChartReadout } = await import(sensorUrl);
 const points = [
   { timestamp: "2026-10-30T10:00:00Z", pm25: 0, temperature: 0, pressure: 1000 },
   { timestamp: "2026-10-30T10:10:00Z", pm25: 6, temperature: 2 },
@@ -25,6 +25,24 @@ const points = [
 ];
 const anchor = calendarDate(2026, 10, 30, 12);
 const now = Date.parse("2026-10-30T13:00:00Z");
+
+test("the cover uses the temperature and clock from each source without treating absence as zero", () => {
+  const outsideAt = "2026-10-30T12:50:00Z", largeHouseAt = "2026-10-30T12:05:00Z", smallHouseAt = "2026-10-30T12:55:00Z";
+  const snapshot = {
+    checkedAt: "2026-10-30T13:00:00Z",
+    latest: { temperature: { value: 0, timestamp: outsideAt } },
+    thermostat: { status: "ok", maxAgeMinutes: 45, points: [{ value: 9.3, timestamp: largeHouseAt }] },
+    govee: { status: "stale", points: [{ temperature: 7.3, humidity: 62, timestamp: smallHouseAt }] },
+  };
+  assert.deepEqual(currentTemperatures(snapshot, now), {
+    outside: { value: 0, timestamp: outsideAt, stale: false },
+    largeHouse: { value: 9.3, timestamp: largeHouseAt, stale: true },
+    smallHouse: { value: 7.3, timestamp: smallHouseAt, stale: true },
+  });
+  assert.deepEqual(currentTemperatures(null, now), { outside: null, largeHouse: null, smallHouse: null });
+  assert.equal(currentTemperatures(snapshot, Date.parse(outsideAt) - 1).outside, null, "future readings stay empty");
+  assert.equal(currentTemperatures({ ...snapshot, govee: { ...snapshot.govee, status: "ok" } }, now).smallHouse.stale, false);
+});
 
 test("daily chart keeps real zero values and never adds missing or future points", () => {
   const result = sensorChartData(points, "day", anchor, "", "", now);

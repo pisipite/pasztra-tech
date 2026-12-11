@@ -1,0 +1,57 @@
+.intro__climate { position: absolute; z-index: 1; inset: 0; container-type: size; pointer-events: none; }
+.intro__temperature-map { position: absolute; inset: 0; margin: 0; }
+
+/* Both cover images are 2:1 and share the same landmarks. Project the
+   markers onto the full image, including the portions cropped by cover. */
+@supports (width: 1cqw) {
+  @media (min-width: 641px) {
+    .intro__temperature-map {
+      --image-w: max(100cqw, 200cqh);
+      --image-h: max(100cqh, 50cqw);
+      inset: auto;
+      left: calc((100% - var(--image-w)) * var(--intro-focus-x));
+      top: calc((100% - var(--image-h)) * var(--intro-focus-y));
+      width: var(--image-w);
+      height: var(--image-h);
+    }
+  }
+}
+
+.intro__temperature--outside { --marker-x: 83.6%; --marker-y: 32.9%; --marker-ink: var(--atlas-clay); }
+.intro__temperature--largeHouse { --marker-x: 44%; --marker-y: 65%; --marker-ink: var(--atlas-plum); }
+.intro__temperature--smallHouse { --marker-x: 63.4%; --marker-y: 75.4%; --marker-ink: var(--atlas-teal); }
+.intro__temperature {
+  --pin-length: 12px;
+  position: absolute;
+  top: var(--marker-y);
+  left: var(--marker-x);
+  transform: translate(-50%, calc(-100% - var(--pin-length)));
+  min-width: 6rem;
+  padding: .38rem .63rem;
+  border: 1px solid var(--marker-ink);
+  border-radius: 6px;
+  background: var(--surface-card);
+  color: var(--text-primary);
+  box-shadow: 0 4px 14px #071b243b;
+  text-align: center;
+  pointer-events: auto;
+}
+.intro__temperature::before, .intro__temperature::after { content: ""; position: absolute; left: 50%; background: var(--marker-ink); }
+.intro__temperature::before { top: 100%; width: 1px; height: var(--pin-length); }
+.intro__temperature::after {
+  top: calc(100% + var(--pin-length)); width: 8px; height: 8px;
+  transform: translate(-50%, -50%); border: 1px solid var(--surface-card); border-radius: 50%;
+}
+.intro__temperature dt { font: 700 .8rem/1.2 "Manrope", sans-serif; }
+.intro__temperature dd { display: grid; gap: .12rem; margin: .11rem 0 0; }
+.intro__temperature-value { font: 600 1.28rem/1.1 "DM Mono", monospace; white-space: nowrap; }
+.intro__temperature-value small, .intro__temperature-status { color: var(--text-secondary); font: 600 .75rem/1.2 "Manrope", sans-serif; }
+
+@media (max-width: 640px) {
+  /* The portrait crop cannot reliably contain all three landmarks. */
+  :root .intro .intro__content { bottom: 100px; }
+  .intro__temperature-map { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; inset: auto 12px 12px; }
+  .intro__temperature { position: relative; inset: auto; min-width: 0; padding: .35rem .2rem; transform: none; }
+  .intro__temperature::before, .intro__temperature::after { display: none; }
+  .intro__temperature-value { font-size: 1.05rem; }
+}

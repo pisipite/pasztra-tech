@@ -729,7 +729,7 @@ main { max-width: 1560px; padding-top: 18px; padding-bottom: 40px; }
   box-shadow: 0 0 0 2px var(--poster-paper-light);
 }
 .intro::after { height: 0; }
-.intro__photo { object-position: center center; filter: saturate(.94) contrast(1.03); }
+.intro__photo { filter: saturate(.94) contrast(1.03); }
 .intro__shade { background: linear-gradient(90deg, rgba(241,223,180,.95) 0%, rgba(241,223,180,.72) 25%, rgba(241,223,180,.05) 51%, transparent 70%); }
 .intro__content { left: clamp(25px, 4vw, 62px); bottom: clamp(26px, 4vw, 54px); max-width: min(560px, 44%); }
 .intro .eyebrow {
@@ -961,7 +961,6 @@ footer button { color: var(--poster-yellow); }
   .topbar { height: 70px; }
   .brand { font-size: 24px; }
   .intro { min-height: 390px; }
-  .intro__photo { object-position: 62% center; }
   .intro__shade { background: linear-gradient(0deg, rgba(241,223,180,.94) 0%, rgba(241,223,180,.4) 53%, transparent 78%); }
   .intro__content { left: 22px; right: 22px; bottom: 24px; max-width: none; }
   .intro h1 { font-size: clamp(46px, 15vw, 72px); }
@@ -1283,6 +1282,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
 main { max-width: 1500px; padding-top: 28px; }
 
 .intro {
+  --intro-focus-x: .5;
+  --intro-focus-y: .55;
   position: relative;
   display: block;
   min-height: clamp(330px, 37vw, 500px);
@@ -1304,7 +1305,7 @@ main { max-width: 1500px; padding-top: 28px; }
   height: 6px;
   background: linear-gradient(90deg, var(--terracotta) 0 36%, var(--solar) 36% 59%, var(--forest) 59%);
 }
-.intro__photo { position: absolute; z-index: -2; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center 55%; }
+.intro__photo { position: absolute; z-index: -2; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: calc(100% * var(--intro-focus-x)) calc(100% * var(--intro-focus-y)); }
 .intro__shade { position: absolute; z-index: -1; inset: 0; background: linear-gradient(90deg, rgba(19,35,29,.82) 0%, rgba(23,34,28,.4) 48%, rgba(22,29,25,.12) 72%), linear-gradient(0deg, rgba(17,25,21,.56), transparent 55%); }
 .intro__content { position: absolute; left: clamp(28px, 5vw, 72px); bottom: clamp(36px, 6vw, 74px); max-width: 760px; }
 .intro .eyebrow { color: #eadfc9; text-shadow: 0 2px 10px rgba(0,0,0,.3); }
@@ -1398,8 +1399,7 @@ main { max-width: 1500px; padding-top: 28px; }
 }
 
 @media (max-width: 760px) {
-  .intro { min-height: 420px; }
-  .intro__photo { object-position: 52% center; }
+  .intro { min-height: 420px; --intro-focus-x: .52; --intro-focus-y: .5; }
   .intro__shade { background: linear-gradient(0deg, rgba(17,31,26,.88), rgba(23,36,30,.12) 78%); }
   .intro__content { left: 24px; right: 24px; bottom: 116px; }
   .intro h1 { font-size: clamp(43px, 12vw, 62px); }

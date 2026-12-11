@@ -2,9 +2,26 @@ import { dateFromInput, endOfWeek, startOfWeek, timestampInPeriod } from "../../
 import { addCalendarDays, addCalendarMonths, dateKey, startOfDay } from "../../timeZone";
 import { isValidClimateValues } from "../../../shared/climateValidity.mjs";
 import type { PeriodKey } from "../../types";
-import type { GoveeReading, SensorChartPoint, SensorMetric, SensorPoint, ThermostatReading } from "./types";
+import type { GoveeReading, PersonalSensorData, SensorChartPoint, SensorMetric, SensorPoint, ThermostatReading } from "./types";
 
 const SENSOR_METRICS: SensorMetric[] = ["pm25", "pm10", "temperature", "humidity", "pressure", "indoorTemperature", "goveeTemperature", "goveeHumidity"];
+
+export function currentTemperatures(data: PersonalSensorData | null, now: number) {
+  const temperature = (sample: ThermostatReading | undefined, maxAgeMinutes: number, stale = false) => {
+    const time = Date.parse(sample?.timestamp ?? "");
+    if (!sample || !Number.isFinite(sample.value) || !Number.isFinite(time) || time > now) return null;
+    return { ...sample, stale: stale || now - time > maxAgeMinutes * 60_000 };
+  };
+  const thermostat = data?.thermostat;
+  const govee = data?.govee;
+  const indoor = Array.isArray(thermostat?.points) ? thermostat.points.at(-1) : undefined;
+  const smallHouse = Array.isArray(govee?.points) ? govee.points.at(-1) : undefined;
+  return {
+    outside: temperature(data?.latest?.temperature, 30),
+    largeHouse: temperature(indoor, thermostat?.maxAgeMinutes ?? 45, thermostat?.status !== "ok"),
+    smallHouse: temperature(smallHouse && { value: smallHouse.temperature, timestamp: smallHouse.timestamp }, 45, govee?.status !== "ok"),
+  };
+}
 
 function readingsInChartSlots<T extends { timestamp: string }>(points: T[], now: number, values: (point: T) => Omit<SensorPoint, "timestamp"> | null): SensorPoint[] {
   const slots = new Map<number, { time: number; point: SensorPoint }>();

@@ -1,6 +1,7 @@
 import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { SettingsPanel } from "./components/SettingsPanel";
+import { CoverTemperatures } from "./components/CoverTemperatures";
 import {
   BulgariaEnergyMix,
   AirQuality,
@@ -29,6 +30,7 @@ import { readRefreshSession, storeRefreshSession, type RefreshSession } from "./
 import type { BulgariaEnergyMixData, DashboardData, DataConnection, EnergyNewsData, EnergyNewsItem, PeriodKey } from "./types";
 import { usePeriodSelection } from "./usePeriodSelection";
 import { useActiveSection } from "./useActiveSection";
+import { usePersonalSensor } from "./blocks/personal-sensor/usePersonalSensor";
 import "./styles.css";
 import "./theme.css";
 import "./design-system.css";
@@ -79,6 +81,8 @@ function App() {
   const energySelection = usePeriodSelection();
   const { period, anchor, customStart, customEnd } = energySelection;
   const [settings, setSettings] = useState<DashboardSettings>(getInitialSettings);
+  const personalSensor = usePersonalSensor(settings.endpoint);
+  const { load: loadPersonalSensor } = personalSensor;
   const [data, setData] = useState(() => makeDemoData("today"));
   const [bulgariaMix, setBulgariaMix] = useState(makeDemoBulgariaEnergyMix);
   const [energyNews, setEnergyNews] = useState(makeDemoEnergyNews);
@@ -324,6 +328,7 @@ function App() {
           loadData(period, settings, anchor, customStart, customEnd),
           loadBulgariaMix(settings),
           loadEnergyNews(settings),
+          loadPersonalSensor(),
         ]);
         if (controller.signal.aborted) return;
         setClock(Date.now());
@@ -344,7 +349,7 @@ function App() {
       }
     })();
     return () => controller.abort();
-  }, [refreshSession, settings, period, anchor, customStart, customEnd, loadData, loadBulgariaMix, loadEnergyNews, updateRefreshSession]);
+  }, [refreshSession, settings, period, anchor, customStart, customEnd, loadData, loadBulgariaMix, loadEnergyNews, loadPersonalSensor, updateRefreshSession]);
 
   useEffect(() => {
     if (document.visibilityState !== "visible" || !settings.live || !settings.endpoint || !settings.githubToken) return;
@@ -422,6 +427,7 @@ function App() {
             <p className="eyebrow">{formatHeadingDate()}</p>
             <h1 lang="bg">Привет!</h1>
           </div>
+          <CoverTemperatures data={personalSensor.data} clock={personalSensor.clock} />
         </section>
 
         {error && <div className="notice" role="status">{error}</div>}
@@ -445,7 +451,7 @@ function App() {
         />
 
         <SolarForecast data={data} />
-        <PersonalSensor endpoint={settings.endpoint} loading={manualRefreshBusy} refreshLabel={manualRefreshLabel} onRefresh={triggerManualRefresh} />
+        <PersonalSensor sensor={personalSensor} loading={manualRefreshBusy} refreshLabel={manualRefreshLabel} onRefresh={triggerManualRefresh} />
 
         <ConsumptionPlanner data={data} />
 
