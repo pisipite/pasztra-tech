@@ -1,11 +1,10 @@
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { assemblePublication, configurePublication, digest, manifestName, restorePublishedData, validateManifest } from "./pages-publication.mjs";
+import { assemblePublication, configurePublication, dashboardAsset, digest, downloadPublishedFiles, manifestName, parseManifest, writePublicationData } from "./publication-data.mjs";
 import { historyAsset, historyKey, maxHistoryAssetBytes, restoreHistory, sealHistory } from "./private-history.mjs";
 
 const probeAsset = "data/pasztra-access-check.json";
-const dashboardAsset = "data/dashboard-today.json";
 const probeDirectory = ".cloudflare-probe";
 const userAgent = "Pasztra-Publication/1.0";
 const dnsLabel = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
@@ -91,8 +90,10 @@ const isHelloWorld = (value) => /^Hello,? world[!.]?$/i.test(value.trim());
 const probe = (stage) => ({ application: "pasztra-tech", stage });
 
 export async function inspectWorker(client) {
-  const landing = await protectedResponse(client, "/");
-  const marker = await protectedResponse(client, probeAsset, { allowMissing: true });
+  const [landing, marker] = await Promise.all([
+    protectedResponse(client, "/"),
+    protectedResponse(client, probeAsset, { allowMissing: true }),
+  ]);
   const markerText = await marker.text();
   if ((marker.status === 404 || isHelloWorld(markerText)) && isHelloWorld(await landing.text())) return { stage: "placeholder" };
   await landing.body?.cancel().catch(() => undefined);
@@ -100,13 +101,25 @@ export async function inspectWorker(client) {
   try { parsed = JSON.parse(markerText); } catch { /* Not a recognized Pasztra deployment. */ }
   if (parsed?.application === "pasztra-tech" && parsed.stage === "probe") return { stage: "probe" };
   if (parsed?.application !== "pasztra-tech" || parsed.stage !== "live") throw new Error("A cél nem Pasztra-közzététel vagy Hello World próba-Worker.");
+  return { stage: "live" };
+}
+
+async function readWorkerManifest(client) {
   const response = await protectedResponse(client, manifestName);
-  const manifestBytes = Buffer.from(await response.arrayBuffer());
-  let manifest;
-  try { manifest = JSON.parse(manifestBytes.toString("utf8")); } catch { throw new Error("Érvénytelen Cloudflare közzétételi jegyzék."); }
-  validateManifest(manifest);
-  if (!manifest.files.some(({ path }) => path === dashboardAsset)) throw new Error("Hiányzik az energiaadat a védett közzétételi jegyzékből.");
-  return { stage: "live", manifest, manifestBytes };
+  return parseManifest(Buffer.from(await response.arrayBuffer()));
+}
+
+async function downloadHistory(client, manifest) {
+  const expected = Array.isArray(manifest.shellFiles)
+    ? manifest.shellFiles.find((file) => file?.path === historyAsset)?.sha256 : undefined;
+  const archived = await protectedResponse(client, historyAsset);
+  if (Number(archived.headers.get("content-length")) > maxHistoryAssetBytes) {
+    await archived.body?.cancel();
+    throw new Error("Túl nagy a védett mérési csomag.");
+  }
+  const bytes = Buffer.from(await archived.arrayBuffer());
+  if (!expected || digest(bytes) !== expected) throw new Error("A védett mérési csomag hiányzik vagy eltér a közzétételi jegyzéktől.");
+  return bytes;
 }
 
 async function writeProbe(directory, stage) {
@@ -136,53 +149,58 @@ function legacyPagesUrl(repository) {
 export async function preparePrivatePublication(client, {
   root = process.cwd(), key, bootstrap, repository, translation = false, legacyFetch = fetch,
 } = {}) {
-  const state = await inspectWorker(client);
+  // The target step already checked the live front page and static probe.
+  // A first migration must repeat that check after installing the static probe.
+  const { stage } = bootstrap ? await inspectWorker(client) : { stage: "live" };
   const publicDir = resolve(root, "public");
-  if (state.stage === "probe" && bootstrap) {
+  let files;
+  if (stage === "probe") {
     // One-time import only. Never pass Cloudflare headers to the old public site.
-    await restorePublishedData(legacyPagesUrl(repository), publicDir, (url, options) => legacyFetch(url, freshRequest(options)));
-    try {
-      const dashboard = JSON.parse(await readFile(resolve(publicDir, dashboardAsset), "utf8"));
-      if (!dashboard?.source || dashboard.source === "demo") throw new Error();
-    }
-    catch { throw new Error("A régi oldal mérései nem állíthatók vissza. A GitHub Pages maradjon elérhető az első sikeres költözésig."); }
-  } else if (state.stage === "live") {
-    const expected = Array.isArray(state.manifest.shellFiles)
-      ? state.manifest.shellFiles.find((file) => file?.path === historyAsset)?.sha256 : undefined;
-    const archived = await protectedResponse(client, historyAsset);
-    if (Number(archived.headers.get("content-length")) > maxHistoryAssetBytes) {
-      await archived.body?.cancel();
-      throw new Error("Túl nagy a védett mérési csomag.");
-    }
-    const bytes = Buffer.from(await archived.arrayBuffer());
-    if (!expected || digest(bytes) !== expected) throw new Error("A védett mérési csomag hiányzik vagy eltér a közzétételi jegyzéktől.");
-    await restoreHistory(resolve(root, ".data-history"), bytes, key);
-    await restorePublishedData(client.target.url.href, publicDir, client.authenticated, state.manifestBytes);
+    files = await downloadPublishedFiles(legacyPagesUrl(repository), legacyFetch);
+  } else if (stage === "live") {
+    const manifest = await readWorkerManifest(client);
+    const [archive, downloaded] = await Promise.all([
+      downloadHistory(client, manifest),
+      downloadPublishedFiles(client.target.url, client.authenticated, manifest),
+    ]);
+    await restoreHistory(resolve(root, ".data-history"), archive, key);
+    files = downloaded;
   } else {
     throw new Error("A statikus JSON belépési próbája még nem sikerült; mérési adat nem kerül feltöltésre.");
   }
+  await writePublicationData(publicDir, files);
   await configurePublication(publicDir, translation);
-  console.log(state.stage === "live" ? "A védett mérési előzmények visszaálltak." : "A régi oldal mérési előzményei visszaálltak.");
+  console.log(`${stage === "live" ? "Védett" : "Átvett"} mérési előzmények: ${files.length} adatfájl.`);
 }
 
 export async function assemblePrivatePublication({ root = process.cwd(), commit, key } = {}) {
   const dist = resolve(root, "dist");
-  await writeFile(resolve(dist, historyAsset), await sealHistory(resolve(root, ".data-history"), key));
+  const history = await sealHistory(resolve(root, ".data-history"), key);
+  await writeFile(resolve(dist, historyAsset), history);
   await writeProbe(dist, "live");
-  return assemblePublication({ root, commit });
+  return assemblePublication({ root, commit, historyFile: { path: historyAsset, sha256: digest(history) } });
 }
 
-export async function verifyPrivatePublication(client, { root = process.cwd() } = {}) {
-  const localManifest = JSON.parse(await readFile(resolve(root, "dist", manifestName), "utf8"));
-  const state = await inspectWorker(client);
-  if (state.stage !== "live" || state.manifest.publishedAt !== localManifest.publishedAt || state.manifest.buildCommit !== localManifest.buildCommit) {
+export async function verifyPrivatePublication(client, { root = process.cwd(), summary, shellCached, wranglerCached } = {}) {
+  const localManifest = parseManifest(await readFile(resolve(root, "dist", manifestName)));
+  const [{ stage }, manifest] = await Promise.all([inspectWorker(client), readWorkerManifest(client)]);
+  if (stage !== "live" || manifest.publishedAt !== localManifest.publishedAt || manifest.buildCommit !== localManifest.buildCommit) {
     throw new Error("Az új közzététel jegyzéke még nem látható a védett címen.");
   }
-  const data = state.manifest.files.filter(({ path }) => [dashboardAsset, "data/personal-sensor.json"].includes(path));
-  for (const path of [historyAsset, ...data.map((file) => file.path)]) {
+  const data = manifest.files.filter(({ path }) => [dashboardAsset, "data/personal-sensor.json"].includes(path));
+  await Promise.all([historyAsset, ...data.map((file) => file.path)].map(async (path) => {
     const result = await protectedResponse(client, path);
     await result.body?.cancel();
-  }
+  }));
+  if (summary) await appendFile(summary, [
+    "### Pasztra – közzététel ellenőrizve",
+    "",
+    `- Weboldal: ${shellCached ? "gyorsítótárból" : "új build"}`,
+    `- Cloudflare-eszköz: ${wranglerCached ? "gyorsítótárból" : "telepítve"}`,
+    `- Adatfájlok a jegyzékben: ${manifest.files.length}`,
+    "- A főoldal és az ellenőrzött adatlinkek belépés nélkül zárva vannak.",
+    "",
+  ].join("\n"));
   console.log("Az új oldal, az adat-JSON-ok és az előzménycsomag csak hitelesítéssel érhetők el.");
 }
 
@@ -203,7 +221,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
         key: historyKey(), bootstrap: process.env.CLOUDFLARE_BOOTSTRAP === "true",
         repository: process.env.GITHUB_REPOSITORY, translation: Boolean(process.env.NEWS_TRANSLATION_URL),
       });
-    } else if (command === "verify") await verifyPrivatePublication(client);
+    } else if (command === "verify") await verifyPrivatePublication(client, {
+      summary: process.env.GITHUB_STEP_SUMMARY,
+      shellCached: process.env.SHELL_CACHE_HIT === "true",
+      wranglerCached: process.env.WRANGLER_CACHE_HIT === "true",
+    });
     else throw new Error("Használat: node scripts/cloudflare-publication.mjs check|prepare|assemble|verify");
   }
 }

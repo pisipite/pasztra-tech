@@ -19,13 +19,15 @@ A `.github/workflows/deploy-pages.yml` neve a kézi frissítőgomb miatt változ
 
 ### Gyors frissítési útvonalak
 
-- **Kódváltozás:** TypeScript/Vite build → védett előzmények visszaállítása → adatgyűjtés → Cloudflare-közzététel.
+- **Kódváltozás:** automatikus tesztek és TypeScript/Vite build → védett előzmények visszaállítása → adatgyűjtés → Cloudflare-közzététel.
 - **Adatfrissítés:** kész oldal és védett előzmények visszaállítása → adatgyűjtés → JSON-fájlok cseréje → Cloudflare-közzététel. Változatlan kódnál nincs új build.
 - **Cikkfordítás:** kész oldal és hírfolyam visszaállítása → csak a kért cikk fordítása → Cloudflare-közzététel. Nem kér le újra híreket, szenzorokat vagy közlekedési adatokat.
 
-A GitHub-gyorsítótárba az **élő mérések nélkül** készített build kerül. Az utolsó sikeres közzététel adatfájljai és a külön titkosított gyűjtési előzmények a védett címen maradnak. Hiányos vagy sérült visszaállításnál a folyamat leáll; nem publikál üres adatállományt. A repositoryban kezelt térképfájlokat a visszaállítás nem írja felül.
+A GitHub-gyorsítótárba az **élő mérések nélkül** készített build és a rögzített verziójú Wrangler eszköz kerül. Az utolsó sikeres közzététel adatfájljai és a külön titkosított gyűjtési előzmények a védett címen maradnak. A letöltések legfeljebb hat adatfájlt és mellettük a titkosított előzménycsomagot olvassák párhuzamosan. Hiányos vagy sérült visszaállításnál a folyamat leáll. A repositoryban kezelt térképfájlokat a visszaállítás nem írja felül.
 
-Kapcsolódó fájlok: `wrangler.jsonc` (Cloudflare-célbeállítások), `scripts/cloudflare-publication.mjs` (Access-próba és közzététel), `scripts/pages-publication.mjs` (adatjegyzék és visszaállítás), `scripts/private-history.mjs` (előzmények titkosítása), `src/githubRefresh.ts` (böngészős követés). Ellenőrzés: `pnpm test`, `pnpm lint`, `pnpm build`.
+Az Actions futás összefoglalója jelzi, hogy melyik build és eszköz jött gyorsítótárból, hány adatfájl került ki, és sikerült-e az Access-ellenőrzés. Nem tartalmaz egyedi mérési értékeket.
+
+Kapcsolódó fájlok: `wrangler.jsonc` (Cloudflare-célbeállítások), `scripts/cloudflare-publication.mjs` (Access-próba és közzététel), `scripts/publication-data.mjs` (adatjegyzék és visszaállítás), `scripts/private-history.mjs` (előzmények titkosítása), `src/githubRefresh.ts` (böngészős követés). Ellenőrzés: `pnpm test`, `pnpm lint`, `pnpm build`.
 
 ## Élő adatok
 

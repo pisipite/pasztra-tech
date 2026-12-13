@@ -120,13 +120,14 @@ export async function cancelWorkflowRun(token: string, runId: number) {
 
 const stepLabels: Array<[string, string]> = [
   ["Cloudflare Access ellenőrzése", "A védett cím ellenőrzése"],
+  ["Wrangler", "A közzétételi eszköz előkészítése"],
   ["Adatmentes belépési próba", "Belépési próba mérési adatok nélkül"],
   ["Kész weboldal visszaállítása", "Kész oldal visszaállítása"],
   ["Védett mérési előzmények visszaállítása", "Korábbi adatok visszaállítása"],
   ["Függőségek", "Adatgyűjtő eszközök előkészítése"],
   ["Kiválasztott hír fordítása", "Kiválasztott hír fordítása"],
   ["Közlekedési és úthelyzeti adatok", "Közlekedési és úthelyzeti adatok lekérése"],
-  ["Weboldal build", "Kódváltozás: weboldal összeállítása"],
+  ["Teszt és weboldal build", "Kódváltozás: tesztek és weboldal összeállítása"],
   ["Friss adatfájlok beillesztése", "Friss adatok beillesztése a kész oldalba"],
   ["Friss Sungrow és Govee adatok", "Sungrow, Govee, ENTSO-E és hírek gyűjtése"],
   ["pnpm install", "Weboldal függőségeinek előkészítése"],

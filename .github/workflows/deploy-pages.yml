@@ -26,6 +26,7 @@ env:
   WRANGLER_VERSION: "4.171.0"
 
 concurrency:
+  # Keep the existing group so an already-running release cannot overlap a new one.
   group: pages
   # Normal refreshes wait for the active publication instead of cancelling it.
   # A code update or explicit recovery can still replace a genuinely stuck run.
@@ -53,6 +54,21 @@ jobs:
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           PASZTRA_HISTORY_KEY: ${{ secrets.PASZTRA_HISTORY_KEY }}
         run: node scripts/cloudflare-publication.mjs check
+      - name: Wrangler gyorsítótára
+        id: wrangler
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pasztra-wrangler/node_modules
+          key: wrangler-tool-v1-${{ runner.os }}-${{ runner.arch }}-node22-${{ env.WRANGLER_VERSION }}
+      - name: Wrangler telepítése
+        if: steps.wrangler.outputs.cache-hit != 'true'
+        run: npm install --prefix "$RUNNER_TEMP/pasztra-wrangler" --no-audit --no-fund "wrangler@$WRANGLER_VERSION"
+      - name: Wrangler mentése
+        if: steps.wrangler.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/pasztra-wrangler/node_modules
+          key: ${{ steps.wrangler.outputs.cache-primary-key }}
       # Prove that the actual static asset router is also protected before uploading any data.
       - name: Adatmentes belépési próba közzététele
         if: steps.target.outputs.probe_required == 'true'
@@ -60,7 +76,8 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           WORKER_NAME: ${{ steps.target.outputs.worker_name }}
-        run: npm exec --yes --package="wrangler@$WRANGLER_VERSION" -- wrangler deploy --name "$WORKER_NAME" --assets ./.cloudflare-probe
+        run: >-
+          "$RUNNER_TEMP/pasztra-wrangler/node_modules/.bin/wrangler" deploy --name "$WORKER_NAME" --assets ./.cloudflare-probe
       - name: Kész weboldal visszaállítása
         id: shell
         uses: actions/cache/restore@v4
@@ -80,11 +97,11 @@ jobs:
       - name: Függőségek telepítése
         if: (steps.shell.outputs.cache-hit != 'true' || inputs.translate_news_url == '') && steps.dependencies.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile
-      - name: Weboldal build
+      - name: Teszt és weboldal build
         if: steps.shell.outputs.cache-hit != 'true'
         run: |
-          node node_modules/typescript/bin/tsc -b
-          node node_modules/vite/bin/vite.js build
+          npm test
+          npm run build
       # Save only the repo-built shell, before any private data is restored or collected.
       - name: Kód gyorsítótárazása, élő adatok nélkül
         if: steps.shell.outputs.cache-hit != 'true'
@@ -167,9 +184,12 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           WORKER_NAME: ${{ steps.target.outputs.worker_name }}
-        run: npm exec --yes --package="wrangler@$WRANGLER_VERSION" -- wrangler deploy --name "$WORKER_NAME"
+        run: >-
+          "$RUNNER_TEMP/pasztra-wrangler/node_modules/.bin/wrangler" deploy --name "$WORKER_NAME"
       - name: Közzététel és adatvédelem ellenőrzése
         env:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          SHELL_CACHE_HIT: ${{ steps.shell.outputs.cache-hit }}
+          WRANGLER_CACHE_HIT: ${{ steps.wrangler.outputs.cache-hit }}
         run: node scripts/cloudflare-publication.mjs verify

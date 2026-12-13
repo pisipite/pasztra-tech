@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { accessClient, assemblePrivatePublication, checkTarget, inspectWorker, preparePrivatePublication, verifyPrivatePublication, workerTarget } from "../scripts/cloudflare-publication.mjs";
-import { digest } from "../scripts/pages-publication.mjs";
+import { digest } from "../scripts/publication-data.mjs";
 import { historyAsset, historyKey, restoreHistory, sealHistory } from "../scripts/private-history.mjs";
 
 const target = workerTarget("https://pasztra-tech.example.workers.dev/");
@@ -135,13 +135,21 @@ test("migration reads Pages only after the static probe, then accepts only the p
     "publication.json": JSON.stringify(release),
   };
   await assert.rejects(verifyPrivatePublication(worker(routes, { publicPath: "data/personal-sensor.json" }), { root }), /nem kért belépést/);
-  await verifyPrivatePublication(worker(routes), { root });
+  const summary = join(root, "summary.md");
+  await verifyPrivatePublication(worker(routes), { root, summary, shellCached: true, wranglerCached: true });
+  assert.match(await readFile(summary, "utf8"), /Cloudflare-eszköz: gyorsítótárból/);
+  assert.equal((await readFile(summary, "utf8")).includes("updatedAt"), false);
   const privateRun = {
     root: next, key, bootstrap: false, translation: true,
     legacyFetch: () => { throw new Error("The old public site must not be used"); },
   };
   await assert.rejects(preparePrivatePublication(worker({ ...routes, [historyAsset]: Buffer.from("wrong") }), privateRun), /eltér a közzétételi jegyzéktől/);
-  await preparePrivatePublication(worker(routes), privateRun);
+  await assert.rejects(preparePrivatePublication(worker({ ...routes, "data/personal-sensor.json": "{}" }), privateRun), /Hiányos közzétett pillanatkép/);
+  await assert.rejects(readFile(join(next, ".data-history/personal-sensor.json")), { code: "ENOENT" });
+  const requests = [];
+  await preparePrivatePublication(worker(routes, { requests }), privateRun);
+  assert.equal(requests.some(({ path }) => path === "" || path === probeAsset), false);
+  assert.equal(requests.some(({ path, authenticated }) => path === "publication.json" && !authenticated), true);
   assert.equal(await readFile(join(next, ".data-history/personal-sensor.json"), "utf8"), '{"archive":"minta"}');
   assert.match(await readFile(join(next, "public/data/energy-news.json"), "utf8"), /Megőrzött fordítás/);
 });
