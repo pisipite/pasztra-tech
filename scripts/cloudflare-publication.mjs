@@ -1,5 +1,6 @@
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { assemblePublication, configurePublication, dashboardAsset, digest, downloadPublishedFiles, manifestName, parseManifest, writePublicationData } from "./publication-data.mjs";
 import { historyAsset, historyKey, maxHistoryAssetBytes, restoreHistory, sealHistory } from "./private-history.mjs";
@@ -7,6 +8,7 @@ import { historyAsset, historyKey, maxHistoryAssetBytes, restoreHistory, sealHis
 const probeAsset = "data/pasztra-access-check.json";
 const probeDirectory = ".cloudflare-probe";
 const userAgent = "Pasztra-Publication/1.0";
+const releaseRetryDelaysMs = [1_000, 2_000, 4_000, 8_000];
 const dnsLabel = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 const workerHost = new RegExp(`^(${dnsLabel})\\.(${dnsLabel})\\.workers\\.dev$`);
 
@@ -104,9 +106,18 @@ export async function inspectWorker(client) {
   return { stage: "live" };
 }
 
+function parseReleaseManifest(bytes) {
+  const manifest = parseManifest(bytes);
+  if (typeof manifest.buildCommit !== "string" || !manifest.buildCommit
+    || typeof manifest.publishedAt !== "string" || !Number.isFinite(Date.parse(manifest.publishedAt))) {
+    throw new Error("A közzétételi jegyzékből hiányzik a kiadás azonosítója vagy időpontja.");
+  }
+  return manifest;
+}
+
 async function readWorkerManifest(client) {
   const response = await protectedResponse(client, manifestName);
-  return parseManifest(Buffer.from(await response.arrayBuffer()));
+  return parseReleaseManifest(Buffer.from(await response.arrayBuffer()));
 }
 
 async function downloadHistory(client, manifest) {
@@ -181,12 +192,22 @@ export async function assemblePrivatePublication({ root = process.cwd(), commit,
   return assemblePublication({ root, commit, historyFile: { path: historyAsset, sha256: digest(history) } });
 }
 
-export async function verifyPrivatePublication(client, { root = process.cwd(), summary, shellCached, wranglerCached } = {}) {
-  const localManifest = parseManifest(await readFile(resolve(root, "dist", manifestName)));
-  const [{ stage }, manifest] = await Promise.all([inspectWorker(client), readWorkerManifest(client)]);
-  if (stage !== "live" || manifest.publishedAt !== localManifest.publishedAt || manifest.buildCommit !== localManifest.buildCommit) {
-    throw new Error("Az új közzététel jegyzéke még nem látható a védett címen.");
+export async function verifyPrivatePublication(client, { root = process.cwd(), summary, shellCached, wranglerCached, wait = sleep } = {}) {
+  const localManifest = parseReleaseManifest(await readFile(resolve(root, "dist", manifestName)));
+  const [{ stage }, initialManifest] = await Promise.all([inspectWorker(client), readWorkerManifest(client)]);
+  if (stage !== "live") throw new Error("A védett címen nem az éles Pasztra-oldal látható.");
+
+  let manifest = initialManifest;
+  const releaseMatches = () => manifest.publishedAt === localManifest.publishedAt && manifest.buildCommit === localManifest.buildCommit;
+  for (const delay of releaseRetryDelaysMs) {
+    if (releaseMatches()) break;
+    console.log(`A védett címen még másik kiadás látszik; újraellenőrzés ${delay / 1000} másodperc múlva.`);
+    await wait(delay);
+    // Retry only a valid but different manifest, never a failed Access check or deploy.
+    manifest = await readWorkerManifest(client);
   }
+  if (!releaseMatches()) throw new Error("Az új közzététel jegyzéke többszöri ellenőrzés után sem látható a védett címen.");
+
   const data = manifest.files.filter(({ path }) => [dashboardAsset, "data/personal-sensor.json"].includes(path));
   await Promise.all([historyAsset, ...data.map((file) => file.path)].map(async (path) => {
     const result = await protectedResponse(client, path);

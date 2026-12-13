@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { accessClient, assemblePrivatePublication, checkTarget, inspectWorker, preparePrivatePublication, verifyPrivatePublication, workerTarget } from "../scripts/cloudflare-publication.mjs";
-import { digest } from "../scripts/publication-data.mjs";
+import { dashboardAsset, digest, manifestName } from "../scripts/publication-data.mjs";
 import { historyAsset, historyKey, restoreHistory, sealHistory } from "../scripts/private-history.mjs";
 
 const target = workerTarget("https://pasztra-tech.example.workers.dev/");
@@ -41,11 +41,32 @@ function worker(routes, { publicPath, rejectsToken, requests = [] } = {}) {
       assert.equal(headers.has("CF-Access-Client-Secret"), false);
       if (path !== publicPath) return Response.redirect(login, 302);
     }
-    return Object.hasOwn(routes, path) ? new Response(routes[path]) : new Response(null, { status: 404 });
+    if (!Object.hasOwn(routes, path)) return new Response(null, { status: 404 });
+    const body = routes[path];
+    return typeof body === "function" ? body() : new Response(body);
   } });
 }
 
 const canary = { "": "<p>Public-free fixture</p>", [probeAsset]: '{"application":"pasztra-tech","stage":"probe"}' };
+
+async function liveRelease(t) {
+  const root = await workspace(t);
+  const dashboard = '{"source":"live"}';
+  const manifest = {
+    schemaVersion: 1, buildCommit: "abc123", publishedAt: "2026-12-13T10:01:00Z",
+    files: [{ path: dashboardAsset, sha256: digest(dashboard) }],
+  };
+  await put(root, `dist/${manifestName}`, JSON.stringify(manifest));
+  return {
+    root, manifest, oldManifest: { ...manifest, publishedAt: "2026-12-13T10:00:00Z" },
+    routes: {
+      "": "<p>Védett dashboard</p>",
+      [probeAsset]: '{"application":"pasztra-tech","stage":"live"}',
+      [historyAsset]: "history fixture",
+      [dashboardAsset]: dashboard,
+    },
+  };
+}
 
 test("Worker addresses must be direct HTTPS workers.dev origins", () => {
   for (const bad of [undefined, "https://example.invalid", "https://example.workers.dev", "https://extra.worker.sub.workers.dev",
@@ -136,7 +157,10 @@ test("migration reads Pages only after the static probe, then accepts only the p
   };
   await assert.rejects(verifyPrivatePublication(worker(routes, { publicPath: "data/personal-sensor.json" }), { root }), /nem kért belépést/);
   const summary = join(root, "summary.md");
-  await verifyPrivatePublication(worker(routes), { root, summary, shellCached: true, wranglerCached: true });
+  await verifyPrivatePublication(worker(routes), {
+    root, summary, shellCached: true, wranglerCached: true,
+    wait: () => assert.fail("A friss kiadásnál nem kell várni"),
+  });
   assert.match(await readFile(summary, "utf8"), /Cloudflare-eszköz: gyorsítótárból/);
   assert.equal((await readFile(summary, "utf8")).includes("updatedAt"), false);
   const privateRun = {
@@ -152,4 +176,53 @@ test("migration reads Pages only after the static probe, then accepts only the p
   assert.equal(requests.some(({ path, authenticated }) => path === "publication.json" && !authenticated), true);
   assert.equal(await readFile(join(next, ".data-history/personal-sensor.json"), "utf8"), '{"archive":"minta"}');
   assert.match(await readFile(join(next, "public/data/energy-news.json"), "utf8"), /Megőrzött fordítás/);
+});
+
+test("the verification waits for the new timestamp of the same commit, then checks the protected data", async (t) => {
+  const { root, manifest, oldManifest, routes } = await liveRelease(t);
+  const waits = [], requests = [];
+  let reads = 0;
+  const client = worker({
+    ...routes,
+    [manifestName]: () => Response.json(++reads <= 2 ? oldManifest : manifest),
+  }, { requests });
+  await verifyPrivatePublication(client, { root, wait: async (delay) => { waits.push(delay); } });
+  assert.deepEqual(waits, [1_000, 2_000]);
+  assert.deepEqual(requests.filter(({ path }) => path === manifestName).map(({ authenticated }) => authenticated),
+    [false, true, false, true, false, true]);
+  const firstDataCheck = requests.findIndex(({ path }) => path === dashboardAsset);
+  assert.ok(firstDataCheck > requests.findLastIndex(({ path }) => path === manifestName));
+  assert.equal(requests.filter(({ path }) => path === probeAsset).length, 2);
+});
+
+test("a persistent version mismatch exhausts the short retry schedule and still fails", async (t) => {
+  const { root, oldManifest, routes } = await liveRelease(t);
+  const waits = [], requests = [];
+  const client = worker({ ...routes, [manifestName]: JSON.stringify(oldManifest) }, { requests });
+  await assert.rejects(verifyPrivatePublication(client, { root, wait: async (delay) => { waits.push(delay); } }),
+    /többszöri ellenőrzés után sem látható/);
+  assert.deepEqual(waits, [1_000, 2_000, 4_000, 8_000]);
+  assert.equal(requests.filter(({ path, authenticated }) => path === manifestName && authenticated).length, 5);
+  assert.equal(requests.some(({ path }) => path === dashboardAsset), false);
+});
+
+test("an Access failure during a retry stops verification without another attempt", async (t) => {
+  const { root, oldManifest, routes } = await liveRelease(t);
+  const waits = [];
+  let reads = 0;
+  const client = worker({
+    ...routes,
+    [manifestName]: () => ++reads === 1 ? Response.json(oldManifest) : new Response(null, { status: 403 }),
+  });
+  await assert.rejects(verifyPrivatePublication(client, { root, wait: async (delay) => { waits.push(delay); } }),
+    /szolgáltatási tokenje nem éri el.*HTTP 403/);
+  assert.deepEqual(waits, [1_000]);
+  assert.equal(reads, 2);
+});
+
+test("a malformed release manifest is not retried as a version mismatch", async (t) => {
+  const { root, manifest, routes } = await liveRelease(t);
+  const client = worker({ ...routes, [manifestName]: JSON.stringify({ ...manifest, publishedAt: null }) });
+  await assert.rejects(verifyPrivatePublication(client, { root, wait: () => assert.fail("Hibás jegyzéknél nem szabad várni") }),
+    /hiányzik a kiadás azonosítója vagy időpontja/);
 });
