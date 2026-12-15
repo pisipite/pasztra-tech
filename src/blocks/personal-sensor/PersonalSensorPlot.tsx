@@ -138,6 +138,7 @@ export function PersonalSensorPlot({ period, anchor, bounds, resolution, group, 
     });
   const columns = ticks.map(({ ratio }) => left + ratio * plotWidth);
   const smallDots = group === "temperature" || group === "humidity";
+  const showReadout = Boolean(active) || pinned !== null || shown.length === 0;
 
   if (!hasMeasurements) return <div className="personal-sensor__empty atlas-chart">Erre az időszakra nincs mért adat.</div>;
   return <div ref={chartRef} className={`personal-sensor__chart atlas-chart${viewport ? " is-zoomed" : ""}`}>
@@ -150,20 +151,6 @@ export function PersonalSensorPlot({ period, anchor, bounds, resolution, group, 
         <button type="button" aria-label="Későbbi mérések a nagyított ábrán" title="Későbbi mérések" disabled={view.end === bounds.end} onClick={() => changeView(panSensorPlot(bounds, view, span / 2))}>→</button>
       </div>
       <span className="personal-sensor__zoom-level">{formatNumber((bounds.end - bounds.start) / span, 1)}×</span>
-    </div>
-    <div className="personal-sensor__readout">
-      <div className="personal-sensor__readout-copy" aria-live={hovered === null ? "polite" : "off"}>
-        {active ? <>
-          <strong>{resolution === "day" ? fullDate.format(active.time) : `Idősáv kezdete: ${measuredTime.format(active.time)}`}</strong>
-          {visible.map(({ key, label, unit }) => {
-            const value = active.point[key], range = active.point.ranges?.[key];
-            return <span key={key}>{label}: {value === undefined ? "nincs mérés" : range
-              ? `átlag ${formatNumber(value, 1)} ${unit} · min. ${formatNumber(range.min, 1)} / max. ${formatNumber(range.max, 1)} ${unit}`
-              : `${formatNumber(value, 1)} ${unit}`}</span>;
-          })}
-        </> : <span>{shown.length ? "Mutass rá vagy koppints egy mérésre a részletekért." : "A nagyított időszakban nincs mért adat."}</span>}
-      </div>
-      {pinned !== null && <button type="button" className="personal-sensor__unpin" aria-label="Kiválasztott mérés törlése" title="Kijelölés törlése" onClick={() => { setHovered(null); setPinned(null); }}>×</button>}
     </div>
     <svg className={compact ? "personal-sensor__plot--compact" : undefined} viewBox={`0 0 ${width} ${height}`} role="img"
       aria-label={`${visible.map((metric) => metric.label).join(", ")} időbeli alakulása; ${hasBridgedGaps ? "a szaggatott szakaszok adathiányt jelölnek" : "az adathiányok üresek"}`}
@@ -208,5 +195,19 @@ export function PersonalSensorPlot({ period, anchor, bounds, resolution, group, 
       {ticks.map((tick, index) => <text key={index} x={columns[index]} y={bottom + 25} textAnchor={index === 0 ? "start" : index === ticks.length - 1 ? "end" : "middle"} className="personal-sensor__axis">{tick.label}</text>)}
       <text x={left} y={height - 9} className="personal-sensor__axis">{visible[0].unit} · bolgár idő</text>
     </svg>
+    <div className={`personal-sensor__readout${showReadout ? " is-visible" : ""}`}>
+      <div className="personal-sensor__readout-copy" aria-live={hovered === null ? "polite" : "off"}>
+        {active ? <>
+          <strong>{resolution === "day" ? fullDate.format(active.time) : `Idősáv kezdete: ${measuredTime.format(active.time)}`}</strong>
+          {visible.map(({ key, label, unit }) => {
+            const value = active.point[key], range = active.point.ranges?.[key];
+            if (value === undefined) return <span key={key}>{label}: nincs mérés</span>;
+            return <span key={key}>{label}: {resolution !== "sample" && "átlag "}{formatNumber(value, 1)} {unit}
+              {range && ` · min. ${formatNumber(range.min, 1)} / max. ${formatNumber(range.max, 1)} ${unit}`}</span>;
+          })}
+        </> : shown.length === 0 && <span>A nagyított időszakban nincs mért adat.</span>}
+      </div>
+      {pinned !== null && <button type="button" className="personal-sensor__unpin" aria-label="Kiválasztott mérés törlése" title="Kijelölés törlése" onClick={() => { setHovered(null); setPinned(null); }}>×</button>}
+    </div>
   </div>;
 }

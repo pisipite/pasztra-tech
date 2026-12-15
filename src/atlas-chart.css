@@ -126,13 +126,6 @@
   line-height: 1.4;
 }
 .atlas-chart :is(.chart-tooltip, .forecast-tooltip, .bulgaria-mix__tooltip) b { color: var(--atlas-ink); }
-.atlas-chart .personal-sensor__readout {
-  min-height: 2.5rem;
-  padding: .5rem .85rem;
-  border-bottom: 1px solid var(--atlas-grid);
-  color: var(--atlas-label);
-}
-.atlas-chart .personal-sensor__readout strong { color: var(--atlas-ink); }
 .atlas-chart .personal-sensor__plot--compact .personal-sensor__axis { font-size: 12px; }
 .atlas-chart .chart-empty { color: var(--atlas-label); }
 .atlas-chart.personal-sensor__empty { border-style: solid; color: var(--atlas-label); }
@@ -171,8 +164,4 @@
 .atlas-chart .plant-map-sparkline polyline {
   stroke: color-mix(in srgb, currentColor, var(--atlas-ink) 35%);
   stroke-width: 2;
-}
-
-@media (max-width: 480px) {
-  .atlas-chart .personal-sensor__readout { min-height: 3.75rem; }
 }

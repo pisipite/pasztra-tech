@@ -10,7 +10,7 @@
   --text-secondary: #59645b;
   --accent-focus: #9b500e;
   --panel-radius: 12px;
-  --panel-space: clamp(20px, 2.8vw, 40px);
+  --panel-space: clamp(16px, 2.25vw, 32px);
   --section-space: clamp(24px, 3vw, 44px);
   --panel-shadow: 0 8px 28px rgb(20 45 37 / 4%);
 }
@@ -60,7 +60,7 @@
 }
 :root :is(.energy-news, .bulgaria-mix, .bulgaria-mix__home)::before,
 :root .bulgaria-mix::after { display: none; }
-:root .section-header { gap: 24px 36px; margin-bottom: 24px; }
+:root .section-header { gap: 16px 30px; margin-bottom: 18px; }
 :root .section-header h2 {
   max-width: 820px; margin-top: 12px;
   color: var(--text-primary); font: 600 clamp(29px, 3.2vw, 44px)/1.12 "Oswald", sans-serif;
@@ -140,7 +140,7 @@
 }
 @media (max-width: 820px) {
   :root main { padding: 18px 16px 36px; }
-  :root .section-header { display: grid; gap: 20px; }
+  :root .section-header { display: grid; gap: 14px; }
   :root .section-header h2 { font-size: clamp(28px, 6vw, 38px); }
   :root .section-header__tools, :root .section-header .period-control-stack { width: 100%; }
   :root .intro { min-height: 360px; }

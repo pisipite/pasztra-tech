@@ -225,7 +225,7 @@ test("a pinch zooms around the two fingers and releasing either one does not sel
   assert.equal(finishSensorGesture(drag, { ...first, x: 160, ratio: 8 / 15 }, false).tap, null);
 });
 
-test("the rendered chart exposes the zoom controls and draws the reference labels on the axis", () => {
+test("the idle chart shows zoom controls and reference labels without a measurement banner", () => {
   for (const [group, value, reference, unit] of [["temperature", 1.8, 0, "°C"], ["pressure", 1004, 1000, "hPa"]]) {
     const point = { timestamp: "2026-10-30T10:00:00Z", [group]: value };
     const chart = sensorChartData([point], "day", anchor, "", "", now);
@@ -237,5 +237,6 @@ test("the rendered chart exposes the zoom controls and draws the reference label
     assert.match(html, /aria-label="Nagyítás"/);
     assert.match(html, /<line[^>]*personal-sensor__grid is-reference/);
     assert.match(html, new RegExp(`personal-sensor__axis is-reference">${reference}</text>`));
+    assert.match(html, /<\/svg><div class="personal-sensor__readout"><div class="personal-sensor__readout-copy" aria-live="polite"><\/div><\/div>/);
   }
 });
