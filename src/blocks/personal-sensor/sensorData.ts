@@ -100,7 +100,15 @@ export function sensorPeriodBounds(period: PeriodKey, anchor: Date, from: string
   return [start.getTime(), end.getTime()];
 }
 
-export function sensorChartData(points: SensorPoint[], period: PeriodKey, anchor: Date, from: string, to: string, now = Date.now()) {
+export type SensorChart = {
+  data: SensorChartPoint[];
+  start: number;
+  end: number;
+  resolution: "sample" | "hour" | "day";
+  gapMs: number;
+};
+
+export function sensorChartData(points: SensorPoint[], period: PeriodKey, anchor: Date, from: string, to: string, now = Date.now()): SensorChart {
   const [start, end] = sensorPeriodBounds(period, anchor, from, to);
   const days = (end - start) / 86_400_000;
   const resolution = period === "day" || (period === "custom" && days <= 2.1) ? "sample"

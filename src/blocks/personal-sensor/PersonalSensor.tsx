@@ -1,13 +1,13 @@
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type PointerEvent } from "react";
-import { AtlasArea, AtlasHatch, AtlasPlotFrame } from "../../components/AtlasPlot";
+import { Fragment, useMemo, useState } from "react";
 import { BackToTop } from "../../components/BackToTop";
 import { dateInputValue, isCurrentPeriod, periodLabel } from "../../dateUtils";
 import { formatNumber } from "../../formatUtils";
 import { observationSegments } from "../../observationQuality";
-import { dateParts, dateTimeFormatter, dayTicks } from "../../timeZone";
+import { dateParts, dateTimeFormatter } from "../../timeZone";
 import type { PeriodKey } from "../../types";
 import { usePeriodSelection } from "../../usePeriodSelection";
-import { goveeSensorPoints, recentSensorTrend, sensorChartData, sensorChartReadout, thermostatSensorPoints } from "./sensorData";
+import { goveeSensorPoints, recentSensorTrend, sensorChartData, thermostatSensorPoints } from "./sensorData";
+import { PersonalSensorPlot } from "./PersonalSensorPlot";
 import { SensorClimateHighlights } from "./SensorClimateHighlights";
 import { lastDailyParticulate, PARTICULATE_LIMITS, PARTICULATE_SOURCES, pm10DailyLimit, pm10LimitForDay, WHO_PM25_DAILY_GUIDELINE } from "./particulateReference";
 import type { OutdoorSensorMetric, SensorMetric } from "./types";
@@ -45,7 +45,6 @@ const PERIODS: Array<{ key: PeriodKey; label: string }> = [
   { key: "year", label: "Év" }, { key: "custom", label: "Egyéb" },
 ];
 const measuredTime = dateTimeFormatter({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-const shortDate = dateTimeFormatter({ month: "short", day: "numeric" });
 const fullDate = dateTimeFormatter({ year: "numeric", month: "short", day: "numeric" });
 const safeTime = (value?: string | null) => value && Number.isFinite(Date.parse(value)) ? measuredTime.format(new Date(value)) : "—";
 
@@ -53,14 +52,10 @@ type Props = { sensor: PersonalSensorFeed; loading: boolean; refreshLabel: strin
 
 export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Props) {
   const { data, clock, busy, message, refreshLocal } = sensor;
-  const hatchId = useId();
   const selection = usePeriodSelection();
   const { period, anchor, customStart, customEnd } = selection;
   const [selected, setSelected] = useState<SensorMetric>("pm25");
   const [openInfo, setOpenInfo] = useState<SensorMetric | null>(null);
-  const [hovered, setHovered] = useState<string | null>(null);
-  const [viewWidth, setViewWidth] = useState(1000);
-  const chartRef = useRef<HTMLDivElement>(null);
 
   const chart = useMemo(() => sensorChartData(data?.points ?? [], period, anchor, customStart, customEnd, clock), [data, period, anchor, customStart, customEnd, clock]);
   const thermostat = data?.thermostat;
@@ -102,49 +97,7 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
     return { key, color, data: points, segments: observationSegments(points, (point) => point[key], maxGap), bridgeGaps };
   });
   const hasBridgedGaps = series.some(({ bridgeGaps, segments }) => bridgeGaps && segments.length > 1);
-  const hoverPoints = sensorChartReadout(series);
   const indoorTrend = thermostat?.status === "ok" ? recentSensorTrend(indoorPoints, "indoorTemperature", thermostatLatest, clock) : null;
-  const amounts = series.flatMap(({ key, data: points }) => points.flatMap((point) => {
-    const range = point.ranges?.[key], value = point[key];
-    return range ? [range.min, range.max] : value === undefined ? [] : [value];
-  }));
-  const hasMeasurements = amounts.length > 0;
-  useEffect(() => {
-    const surface = chartRef.current;
-    if (!hasMeasurements || !surface) return;
-    // Fit the SVG coordinates to the paper on narrow screens so the text is
-    // drawn at a readable size instead of scaling a desktop plot down.
-    const observer = new ResizeObserver(() => setViewWidth(Math.max(260, Math.min(1000, surface.clientWidth))));
-    observer.observe(surface);
-    return () => observer.disconnect();
-  }, [hasMeasurements]);
-  const compactPlot = viewWidth < 580;
-  const width = viewWidth, height = compactPlot ? 221 : 285;
-  const left = selected === "pressure" ? (compactPlot ? 50 : 64) : (compactPlot ? 38 : 64);
-  const right = compactPlot ? 12 : 24, top = compactPlot ? 19 : 27, bottom = height - 57;
-  const span = Math.max(1, chart.end - chart.start);
-  const x = (timestamp: string) => left + (Date.parse(timestamp) - chart.start) / span * (width - left - right);
-  const low = amounts.length ? Math.min(...amounts) : 0, high = amounts.length ? Math.max(...amounts) : 1;
-  const margin = Math.max((high - low) * .12, selected === "pressure" ? .5 : 1);
-  const minimum = isParticulate ? 0 : low - margin;
-  const maximum = Math.max(minimum + 1, high + margin);
-  const y = (value: number) => bottom - (value - minimum) / (maximum - minimum) * (bottom - top);
-  const active = hoverPoints.find((point) => point.timestamp === hovered);
-  const pointerMove = (event: PointerEvent<SVGSVGElement>) => {
-    if (!hoverPoints.length) return;
-    const transform = event.currentTarget.getScreenCTM();
-    if (!transform) return;
-    const cursor = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse()).x;
-    const closest = hoverPoints.reduce((best, point) => Math.abs(x(point.timestamp) - cursor) < Math.abs(x(best.timestamp) - cursor) ? point : best);
-    setHovered(Math.abs(x(closest.timestamp) - cursor) < (width - left - right) * .02 ? closest.timestamp : null);
-  };
-  const dateIntervals = compactPlot ? 3 : 4;
-  const ticks = period === "day" ? dayTicks(anchor).filter((_, index, all) => !compactPlot || index % 2 === 0 || index === all.length - 1)
-    : Array.from({ length: dateIntervals + 1 }, (_, index) => {
-      const ratio = index / dateIntervals;
-      return { ratio, label: shortDate.format(new Date(chart.start + span * ratio - (ratio === 1 ? 1 : 0))) };
-    });
-  const columns = ticks.map(({ ratio }) => left + ratio * (width - left - right));
   const lastUpdate = data?.updatedAt && Number.isFinite(Date.parse(data.updatedAt)) ? Date.parse(data.updatedAt) : NaN;
   const fresh = Number.isFinite(lastUpdate) && clock - lastUpdate <= 30 * 60_000 && clock >= lastUpdate;
   const dailyLimit = dailyParticulate.pm10.dayStart === null ? pm10DailyLimit(dateParts(chart.start).year) : pm10LimitForDay(dailyParticulate.pm10.dayStart);
@@ -157,8 +110,8 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
     <div className="section-header">
       <div className="section-header__lead"><div className="section-kicker"><p className="eyebrow">Saját szenzor</p><BackToTop /></div><h2>Környezeti mérések</h2><p className="personal-sensor__status"><span className={fresh ? "is-fresh" : ""} />{data ? fresh ? "Friss mérés" : "Korábbi mérés" : "Adatkapcsolat ellenőrzése"} · {data?.sensorName ?? "SDS011 + BME280"}</p></div>
       <div className="period-control-stack section-header__tools">
-        <div className="period-tabs" role="tablist" aria-label="A szenzor időszaka">{PERIODS.map((item) => <button key={item.key} role="tab" aria-selected={period === item.key} className={period === item.key ? "active" : ""} onClick={() => { selection.selectPeriod(item.key); setHovered(null); }}>{item.label}</button>)}</div>
-        <div className="period-stepper"><button onClick={() => { selection.step(-1); setHovered(null); }} aria-label="Előző időszak">←</button><strong>{periodLabel(period, anchor, customStart, customEnd)}</strong><button onClick={() => { selection.step(1); setHovered(null); }} disabled={period !== "custom" && isCurrentPeriod(period, anchor)} aria-label="Következő időszak">→</button></div>
+        <div className="period-tabs" role="tablist" aria-label="A szenzor időszaka">{PERIODS.map((item) => <button key={item.key} role="tab" aria-selected={period === item.key} className={period === item.key ? "active" : ""} onClick={() => selection.selectPeriod(item.key)}>{item.label}</button>)}</div>
+        <div className="period-stepper"><button onClick={() => selection.step(-1)} aria-label="Előző időszak">←</button><strong>{periodLabel(period, anchor, customStart, customEnd)}</strong><button onClick={() => selection.step(1)} disabled={period !== "custom" && isCurrentPeriod(period, anchor)} aria-label="Következő időszak">→</button></div>
         {period === "custom" && <div className="custom-range period-control-stack__custom"><label><span>Kezdőnap</span><input type="date" value={customStart} max={customEnd} onChange={(event) => selection.setCustomRange(event.target.value, customEnd)} /></label><span aria-hidden="true">→</span><label><span>Zárónap</span><input type="date" value={customEnd} min={customStart} max={dateInputValue(new Date())} onChange={(event) => selection.setCustomRange(customStart, event.target.value)} /></label></div>}
       </div>
     </div>
@@ -188,7 +141,7 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
             : `${rounded > 0 ? "Emelkedett" : "Csökkent"} ${formatNumber(Math.abs(rounded), 1)} ${trendUnit} értékkel körülbelül egy óra alatt.`;
         const infoId = `sensor-info-${metric.key}`;
         return <div key={metric.key} className={`personal-sensor__metric${isSelected ? " is-selected" : ""}${openInfo === metric.key ? " is-info-open" : ""}`} onKeyDown={(event) => { if (event.key === "Escape") setOpenInfo(null); }}>
-          <button type="button" className="personal-sensor__metric-select" aria-pressed={isSelected} onClick={() => { setSelected(metric.key); setHovered(null); setOpenInfo(null); }}>
+          <button type="button" className="personal-sensor__metric-select" aria-pressed={isSelected} onClick={() => { setSelected(metric.key); setOpenInfo(null); }}>
             <span><i style={{ backgroundColor: metric.color }} />{metric.label}</span>
             <strong>{valid ? formatNumber(latest.value, metric.decimals) : "—"}<small>{metric.unit}</small></strong>
             <small>{valid ? `${old ? "Korábbi · " : isGovee ? "Lekérdezve · " : isIndoor ? "Jelentve · " : "Mérés · "}${measuredTime.format(new Date(timestamp))}` : isGovee ? "Nincs Govee-adat" : isIndoor ? "Nincs termosztátjelentés" : "Nincs mérés"}</small>
@@ -200,46 +153,8 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
       })}
     </div>
     <div className="personal-sensor__chart-head"><div><h3>{isParticulate ? "Szálló por" : group === "temperature" ? "Hőmérséklet" : group === "humidity" ? "Páratartalom" : "Légnyomás"} alakulása</h3><span>{period === "month" ? "Napi átlag · sáv: mért minimum–maximum" : chart.resolution === "sample" ? "10 perces idősávok utolsó értéke" : chart.resolution === "hour" ? "Óránkénti átlag" : "Napi átlag"}</span></div><div className="personal-sensor__legend">{visible.map((metric) => <span key={metric.key}><i style={{ backgroundColor: metric.color }} />{metric.label}</span>)}</div></div>
-    {!hasMeasurements ? <div className="personal-sensor__empty atlas-chart">Erre az időszakra nincs mért adat.</div> : <div ref={chartRef} className="personal-sensor__chart atlas-chart">
-      <div className="personal-sensor__readout">{active ? <>
-        <strong>{chart.resolution === "day" ? fullDate.format(new Date(active.timestamp)) : `Idősáv kezdete: ${safeTime(active.timestamp)}`}</strong>
-        {visible.map(({ key, label, unit }) => {
-          const value = active[key], range = active.ranges?.[key];
-          return <span key={key}>{label}: {value === undefined ? "nincs mérés" : range
-            ? `átlag ${formatNumber(value, 1)} ${unit} · min. ${formatNumber(range.min, 1)} / max. ${formatNumber(range.max, 1)} ${unit}`
-            : `${formatNumber(value, 1)} ${unit}`}</span>;
-        })}
-      </> : <span>Mutass vagy érints az ábrára a részletekért.</span>}</div>
-      <svg className={compactPlot ? "personal-sensor__plot--compact" : undefined} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${visible.map((metric) => metric.label).join(", ")} időbeli alakulása; ${hasBridgedGaps ? "a szaggatott szakaszok adathiányt jelölnek" : "az adathiányok üresek"}`} onPointerMove={pointerMove} onPointerDown={pointerMove} onPointerLeave={() => setHovered(null)}>
-        {period === "month" && <AtlasHatch id={hatchId} />}
-        <AtlasPlotFrame left={left} top={top} right={width - right} bottom={bottom} columns={columns} />
-        {[0, .5, 1].map((ratio) => { const value = minimum + (maximum - minimum) * ratio; return <g key={ratio}><line x1={left} x2={width - right} y1={y(value)} y2={y(value)} className="personal-sensor__grid" /><text x={left - 12} y={y(value) + 4} textAnchor="end" className="personal-sensor__axis">{formatNumber(value, 1)}</text></g>; })}
-        {series.map(({ key, color, segments, bridgeGaps }) => <Fragment key={key}>
-          {bridgeGaps && segments.slice(1).map(([next], index) => {
-            // Connect only existing endpoints. Hover, min–max bands and summaries
-            // continue to use measured data, with no samples added in the gaps.
-            const previous = segments[index].at(-1)!;
-            return <line key={`gap-${index}`} x1={x(previous.point.timestamp)} y1={y(previous.value)} x2={x(next.point.timestamp)} y2={y(next.value)} stroke={color} strokeWidth="2" strokeDasharray="5 4" opacity=".65" vectorEffect="non-scaling-stroke" aria-hidden="true" />;
-          })}
-          {segments.map((segment, index) => {
-            const range = segment[0].point.ranges?.[key];
-            const firstX = x(segment[0].point.timestamp);
-            const polygon = (edge: "min" | "max", entries: typeof segment) => entries.map(({ point, value }) => `${x(point.timestamp)},${y(point.ranges?.[key]?.[edge] ?? value)}`).join(" ");
-            return <g key={index}>
-              {range && (segment.length > 1
-                ? <AtlasArea shape={{ points: `${polygon("max", segment)} ${polygon("min", [...segment].reverse())}` }} color={color} hatchId={hatchId} />
-                : <line x1={firstX} x2={firstX} y1={y(range.min)} y2={y(range.max)} stroke={color} strokeWidth="5" opacity=".25" vectorEffect="non-scaling-stroke" />)}
-              {segment.length > 1
-                ? <polyline points={segment.map(({ point, value }) => `${x(point.timestamp)},${y(value)}`).join(" ")} fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-                : <circle cx={firstX} cy={y(segment[0].value)} r={isClimate ? 2.5 : 4} fill={color} />}
-            </g>;
-          })}
-        </Fragment>)}
-        {active && <line x1={x(active.timestamp)} x2={x(active.timestamp)} y1={top} y2={bottom} className="personal-sensor__cursor" />}
-        {ticks.map((tick, index) => <text key={index} x={columns[index]} y={bottom + 25} textAnchor={index === 0 ? "start" : index === ticks.length - 1 ? "end" : "middle"} className="personal-sensor__axis">{tick.label}</text>)}
-        <text x={left} y={height - 9} className="personal-sensor__axis">{visible[0].unit} · bolgár idő</text>
-      </svg>
-    </div>}
+    <PersonalSensorPlot key={`${group}:${period}:${chart.start}:${chart.end}`} period={period} anchor={anchor}
+      bounds={chart} resolution={chart.resolution} group={group} visible={visible} series={series} hasBridgedGaps={hasBridgedGaps} />
     {isParticulate && <section className="personal-sensor__reference" aria-label="Szálló por napi átlagai és viszonyítási értékei">
       <div className="personal-sensor__reference-summary">
         {particulateRows.map((row) => <Fragment key={row.label}>

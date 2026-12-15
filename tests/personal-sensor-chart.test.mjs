@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { calendarDate } from "../shared/timeZone.mjs";
 
 async function moduleUrl(path, replacements) {
   const source = await readFile(new URL(path, import.meta.url), "utf8");
-  let output = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+  let output = ts.transpileModule(source, { compilerOptions: {
+    module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX,
+  } }).outputText;
   for (const [key, value] of Object.entries(replacements)) output = output.replaceAll(`"${key}"`, JSON.stringify(value));
   return `data:text/javascript;base64,${Buffer.from(output).toString("base64")}`;
 }
@@ -17,6 +21,15 @@ const sensorUrl = await moduleUrl("../src/blocks/personal-sensor/sensorData.ts",
   "../../timeZone": timeUrl, "../../dateUtils": dateUrl, "../../../shared/climateValidity.mjs": climateUrl,
 });
 const { currentTemperatures, sensorChartData, recentSensorTrend, thermostatSensorPoints, goveeSensorPoints, sensorChartReadout } = await import(sensorUrl);
+const plotHelpers = await moduleUrl("../src/blocks/personal-sensor/sensorPlot.ts", {});
+const { closestSensorPoint, finishSensorGesture, moveSensorGesture, panSensorPlot, sensorValueAxis, startSensorGesture, timeAt, zoomSensorPlot } = await import(plotHelpers);
+const jsxModules = { "react": import.meta.resolve("react"), "react/jsx-runtime": import.meta.resolve("react/jsx-runtime") };
+const { PersonalSensorPlot } = await import(await moduleUrl("../src/blocks/personal-sensor/PersonalSensorPlot.tsx", {
+  ...jsxModules,
+  "../../components/AtlasPlot": await moduleUrl("../src/components/AtlasPlot.tsx", jsxModules),
+  "../../formatUtils": await moduleUrl("../src/formatUtils.ts", { "./timeZone": timeUrl }),
+  "../../timeZone": timeUrl, "./sensorData": sensorUrl, "./sensorPlot": plotHelpers,
+}));
 const points = [
   { timestamp: "2026-10-30T10:00:00Z", pm25: 0, temperature: 0, pressure: 1000 },
   { timestamp: "2026-10-30T10:10:00Z", pm25: 6, temperature: 2 },
@@ -141,4 +154,88 @@ test("Govee temperatures and humidity share a chart with the right units, preser
   ]).map((row) => [row.humidity, row.goveeHumidity, row.goveeTemperature]), [[undefined, 64, undefined], [undefined, 65, undefined], [50, undefined, undefined]]);
   const month = show(govee, "month");
   assert.deepEqual(month[0].ranges, { goveeTemperature: { min: 0, max: 9.4 }, goveeHumidity: { min: 64, max: 65 } });
+});
+
+test("the value axis includes and labels nearby zero Celsius and 1,000 hPa without duplicate ticks", () => {
+  for (const [group, values, reference] of [
+    ["temperature", [1.5, 1.9], 0],
+    ["temperature", [-1.9, -1.5], 0],
+    ["temperature", [0], 0],
+    ["pressure", [1004.9, 1006], 1000],
+    ["pressure", [994, 995.1], 1000],
+    ["pressure", [998, 1005], 1000],
+  ]) {
+    const axis = sensorValueAxis(group, values);
+    assert.equal(axis.reference, reference);
+    assert.ok(axis.minimum <= Math.min(reference, ...values) && axis.maximum >= Math.max(reference, ...values));
+    assert.equal(axis.ticks.filter((value) => value === reference).length, 1);
+    const span = axis.maximum - axis.minimum;
+    assert.ok(axis.ticks.every((value) => value === reference || Math.abs(value - reference) >= span * .13));
+  }
+  assert.equal(sensorValueAxis("temperature", [8, 10]).reference, null);
+  assert.equal(sensorValueAxis("pressure", [1014, 1018]).reference, null);
+  assert.equal(sensorValueAxis("humidity", [0, 3]).reference, null);
+  assert.equal(sensorValueAxis("particulate", [2, 4]).minimum, 0);
+  assert.equal(sensorValueAxis("temperature", []).reference, null);
+});
+
+test("the zoom keeps its anchor, caps its scale and never pans past the selected period", () => {
+  const bounds = { start: 100, end: 3300 };
+  const zoomed = zoomSensorPlot(bounds, bounds, 2, .25);
+  assert.equal(zoomed.end - zoomed.start, 1600);
+  assert.equal(timeAt(zoomed, .25), timeAt(bounds, .25));
+  assert.equal(panSensorPlot(bounds, zoomed, -1e6).start, bounds.start);
+  assert.equal(panSensorPlot(bounds, zoomed, 1e6).end, bounds.end);
+  const maximum = zoomSensorPlot(bounds, zoomed, 1e6);
+  assert.equal(maximum.end - maximum.start, 100);
+  assert.deepEqual(zoomSensorPlot(bounds, maximum, .01), bounds);
+});
+
+test("lifting a tapping finger selects a real nearby observation, while scrolling and cancellation do not select", () => {
+  const bounds = { start: 1000, end: 2000 };
+  const down = { id: 1, x: 120, y: 120, ratio: .4 };
+  const touching = startSensorGesture(null, bounds, down);
+  const selection = finishSensorGesture(touching, down, false);
+  const readings = [{ time: 1300, temperature: 0 }, { time: 1600, temperature: 2 }];
+  assert.deepEqual(selection, { gesture: null, tap: .4 });
+  assert.deepEqual(closestSensorPoint(readings, timeAt(bounds, selection.tap)), readings[0]);
+  assert.equal(closestSensorPoint(readings, 1400, 30), null); // Mouse hover still respects gaps.
+  assert.equal(closestSensorPoint([], 1400), null);
+  assert.equal(finishSensorGesture(touching, down, true).tap, null);
+  const scrolled = { ...down, y: 160 };
+  const moving = moveSensorGesture(touching, bounds, scrolled);
+  assert.deepEqual(moving.window, bounds);
+  assert.equal(finishSensorGesture(moving, scrolled, false).tap, null);
+});
+
+test("a pinch zooms around the two fingers and releasing either one does not select a sample", () => {
+  const bounds = { start: 0, end: 3200 };
+  const first = { id: 1, x: 100, y: 100, ratio: 1 / 3 };
+  const second = { id: 2, x: 200, y: 100, ratio: 2 / 3 };
+  const moved = { ...second, x: 300, ratio: 1 };
+  const gripping = startSensorGesture(startSensorGesture(null, bounds, first), bounds, second);
+  const pinch = moveSensorGesture(gripping, bounds, moved);
+  assert.equal(pinch.window.end - pinch.window.start, 1600);
+  assert.ok(Math.abs(timeAt(pinch.window, 2 / 3) - timeAt(bounds, .5)) < 1);
+  const release = finishSensorGesture(pinch, moved, false);
+  assert.equal(release.tap, null);
+  assert.equal(finishSensorGesture(release.gesture, first, false).tap, null);
+  const drag = moveSensorGesture(startSensorGesture(null, pinch.window, first), bounds, { ...first, x: 160, ratio: 8 / 15 });
+  assert.ok(drag.window.start < pinch.window.start);
+  assert.equal(finishSensorGesture(drag, { ...first, x: 160, ratio: 8 / 15 }, false).tap, null);
+});
+
+test("the rendered chart exposes the zoom controls and draws the reference labels on the axis", () => {
+  for (const [group, value, reference, unit] of [["temperature", 1.8, 0, "°C"], ["pressure", 1004, 1000, "hPa"]]) {
+    const point = { timestamp: "2026-10-30T10:00:00Z", [group]: value };
+    const chart = sensorChartData([point], "day", anchor, "", "", now);
+    const html = renderToStaticMarkup(createElement(PersonalSensorPlot, {
+      period: "day", anchor, bounds: chart, resolution: chart.resolution, group, hasBridgedGaps: false,
+      visible: [{ key: group, label: "Mért érték", unit }],
+      series: [{ key: group, color: "blue", data: chart.data, segments: [[{ point, value, index: 0 }]], bridgeGaps: false }],
+    }));
+    assert.match(html, /aria-label="Nagyítás"/);
+    assert.match(html, /<line[^>]*personal-sensor__grid is-reference/);
+    assert.match(html, new RegExp(`personal-sensor__axis is-reference">${reference}</text>`));
+  }
 });
