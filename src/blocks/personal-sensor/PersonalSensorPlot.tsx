@@ -32,6 +32,30 @@ const fullDate = dateTimeFormatter({ year: "numeric", month: "short", day: "nume
 const timeLabel = dateTimeFormatter({ hour: "2-digit", minute: "2-digit" });
 const measuredTime = dateTimeFormatter({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
+export function SensorReadoutFields({ point, period, resolution, visible }: Pick<Props, "period" | "resolution" | "visible"> & { point: SensorChartPoint }) {
+  const date = new Date(point.timestamp);
+  const daily = resolution === "day";
+  return <dl className="personal-sensor__readout-fields">
+    <div className="personal-sensor__readout-field">
+      <dt>{daily ? "Dátum" : "Idősáv kezdete"}</dt>
+      <dd><time className="personal-sensor__readout-value" dateTime={point.timestamp}>{(daily ? fullDate : measuredTime).format(date)}</time></dd>
+    </div>
+    {visible.map(({ key, label, unit }) => {
+      const value = point[key], range = point.ranges?.[key];
+      return <div className="personal-sensor__readout-field" key={key}>
+        <dt>{label}{resolution !== "sample" && " · átlag"}</dt>
+        <dd>
+          <strong className="personal-sensor__readout-value">{value === undefined ? "Nincs mérés" : `${formatNumber(value, 1)} ${unit}`}</strong>
+          {period === "month" && <div className="personal-sensor__readout-range">{range && <>
+            <span>min. {formatNumber(range.min, 1)} {unit}</span>
+            <span>max. {formatNumber(range.max, 1)} {unit}</span>
+          </>}</div>}
+        </dd>
+      </div>;
+    })}
+  </dl>;
+}
+
 export function PersonalSensorPlot({ period, anchor, bounds, resolution, group, visible, series, hasBridgedGaps }: Props) {
   const plotId = useId();
   const chartRef = useRef<HTMLDivElement>(null);
@@ -196,16 +220,9 @@ export function PersonalSensorPlot({ period, anchor, bounds, resolution, group, 
       <text x={left} y={height - 9} className="personal-sensor__axis">{visible[0].unit} · bolgár idő</text>
     </svg>
     <div className={`personal-sensor__readout${showReadout ? " is-visible" : ""}`}>
-      <div className="personal-sensor__readout-copy" aria-live={hovered === null ? "polite" : "off"}>
-        {active ? <>
-          <strong>{resolution === "day" ? fullDate.format(active.time) : `Idősáv kezdete: ${measuredTime.format(active.time)}`}</strong>
-          {visible.map(({ key, label, unit }) => {
-            const value = active.point[key], range = active.point.ranges?.[key];
-            if (value === undefined) return <span key={key}>{label}: nincs mérés</span>;
-            return <span key={key}>{label}: {resolution !== "sample" && "átlag "}{formatNumber(value, 1)} {unit}
-              {range && ` · min. ${formatNumber(range.min, 1)} / max. ${formatNumber(range.max, 1)} ${unit}`}</span>;
-          })}
-        </> : shown.length === 0 && <span>A nagyított időszakban nincs mért adat.</span>}
+      <div aria-live={hovered === null ? "polite" : "off"}>
+        {active ? <SensorReadoutFields point={active.point} period={period} resolution={resolution} visible={visible} />
+          : shown.length === 0 && <span>A nagyított időszakban nincs mért adat.</span>}
       </div>
       {pinned !== null && <button type="button" className="personal-sensor__unpin" aria-label="Kiválasztott mérés törlése" title="Kijelölés törlése" onClick={() => { setHovered(null); setPinned(null); }}>×</button>}
     </div>

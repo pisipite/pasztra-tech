@@ -24,7 +24,7 @@ const { currentTemperatures, sensorChartData, recentSensorTrend, thermostatSenso
 const plotHelpers = await moduleUrl("../src/blocks/personal-sensor/sensorPlot.ts", {});
 const { closestSensorPoint, finishSensorGesture, moveSensorGesture, panSensorPlot, sensorValueAxis, startSensorGesture, timeAt, zoomSensorPlot } = await import(plotHelpers);
 const jsxModules = { "react": import.meta.resolve("react"), "react/jsx-runtime": import.meta.resolve("react/jsx-runtime") };
-const { PersonalSensorPlot } = await import(await moduleUrl("../src/blocks/personal-sensor/PersonalSensorPlot.tsx", {
+const { PersonalSensorPlot, SensorReadoutFields } = await import(await moduleUrl("../src/blocks/personal-sensor/PersonalSensorPlot.tsx", {
   ...jsxModules,
   "../../components/AtlasPlot": await moduleUrl("../src/components/AtlasPlot.tsx", jsxModules),
   "../../formatUtils": await moduleUrl("../src/formatUtils.ts", { "./timeZone": timeUrl }),
@@ -225,6 +225,30 @@ test("a pinch zooms around the two fingers and releasing either one does not sel
   assert.equal(finishSensorGesture(drag, { ...first, x: 160, ratio: 8 / 15 }, false).tap, null);
 });
 
+test("the readout keeps a separate cell for each series, even when a value is missing", () => {
+  const visible = [
+    { key: "temperature", label: "Kinti hőmérséklet", unit: "°C" },
+    { key: "indoorTemperature", label: "Nagyház hőmérséklet", unit: "°C" },
+    { key: "goveeTemperature", label: "Kisház hőmérséklet", unit: "°C" },
+  ];
+  const first = { timestamp: "2026-12-16T08:00:00Z", temperature: -6.5, indoorTemperature: 8.5, goveeTemperature: 1.6 };
+  const next = { timestamp: "2026-12-16T08:10:00Z", temperature: 10.1, goveeTemperature: 0 };
+  const htmlFor = (point) => renderToStaticMarkup(createElement(SensorReadoutFields, { point, visible, period: "day", resolution: "sample" }));
+  const fieldLabels = (html) => Array.from(html.matchAll(/class="personal-sensor__readout-field"><dt>([^<]+)<\/dt>/g), (match) => match[1]);
+  const labels = ["Idősáv kezdete", ...visible.map(({ label }) => label)];
+  assert.deepEqual(fieldLabels(htmlFor(first)), labels);
+  const sparse = htmlFor(next);
+  assert.deepEqual(fieldLabels(sparse), labels);
+  assert.match(sparse, /dec\. 16\. 10:10<\/time>/);
+  assert.match(sparse, /Nagyház hőmérséklet<\/dt><dd><strong[^>]*>Nincs mérés<\/strong>/);
+  assert.match(sparse, /Kisház hőmérséklet<\/dt><dd><strong[^>]*>0 °C<\/strong>/);
+
+  const point = { ...next, ranges: { temperature: { min: -2.5, max: 12.4 } } };
+  const monthly = renderToStaticMarkup(createElement(SensorReadoutFields, { point, visible, period: "month", resolution: "day" }));
+  assert.match(monthly, /min\. -2,5 °C<\/span><span>max\. 12,4 °C/);
+  assert.match(monthly, /Nincs mérés<\/strong><div class="personal-sensor__readout-range"><\/div>/);
+});
+
 test("the idle chart shows zoom controls and reference labels without a measurement banner", () => {
   for (const [group, value, reference, unit] of [["temperature", 1.8, 0, "°C"], ["pressure", 1004, 1000, "hPa"]]) {
     const point = { timestamp: "2026-10-30T10:00:00Z", [group]: value };
@@ -237,6 +261,6 @@ test("the idle chart shows zoom controls and reference labels without a measurem
     assert.match(html, /aria-label="Nagyítás"/);
     assert.match(html, /<line[^>]*personal-sensor__grid is-reference/);
     assert.match(html, new RegExp(`personal-sensor__axis is-reference">${reference}</text>`));
-    assert.match(html, /<\/svg><div class="personal-sensor__readout"><div class="personal-sensor__readout-copy" aria-live="polite"><\/div><\/div>/);
+    assert.match(html, /<\/svg><div class="personal-sensor__readout"><div aria-live="polite"><\/div><\/div>/);
   }
 });
