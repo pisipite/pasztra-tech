@@ -127,6 +127,12 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
       <SensorClimateHighlights data={data} clock={clock} />
       <button className="refresh-button" disabled={busy || loading} onClick={import.meta.env.DEV ? refreshLocal : onRefresh}><span aria-hidden="true">↻ </span>{busy ? "Frissítés…" : import.meta.env.DEV ? "Frissítés" : refreshLabel}</button>
     </div>
+    <div className="personal-sensor__chart-head">
+      <h3>{isParticulate ? "Szálló por" : isTemperatureView ? "Hőmérséklet" : group === "humidity" ? "Páratartalom" : "Légnyomás"} alakulása</h3>
+      <div className="personal-sensor__legend">{visible.map((metric) => <span key={metric.key}><i style={{ backgroundColor: metric.color }} />{metric.label}</span>)}</div>
+    </div>
+    <PersonalSensorPlot key={`${group}:${period}:${chart.start}:${chart.end}`} period={period} anchor={anchor}
+      bounds={chart} resolution={chart.resolution} group={group} visible={visible} series={series} hasBridgedGaps={hasBridgedGaps} />
     <div className="personal-sensor__metrics" style={{ "--personal-metric-columns": metricColumns } as CSSProperties} aria-label="Mért értékek">
       {metricCards.map((metric, index) => {
         const { key } = metric;
@@ -163,12 +169,6 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
         </div>;
       })}
     </div>
-    <div className="personal-sensor__chart-head">
-      <h3>{isParticulate ? "Szálló por" : isTemperatureView ? "Hőmérséklet" : group === "humidity" ? "Páratartalom" : "Légnyomás"} alakulása</h3>
-      <div className="personal-sensor__legend">{visible.map((metric) => <span key={metric.key}><i style={{ backgroundColor: metric.color }} />{metric.label}</span>)}</div>
-    </div>
-    <PersonalSensorPlot key={`${group}:${period}:${chart.start}:${chart.end}`} period={period} anchor={anchor}
-      bounds={chart} resolution={chart.resolution} group={group} visible={visible} series={series} hasBridgedGaps={hasBridgedGaps} />
     {isParticulate && <section className="personal-sensor__reference" aria-label="Szálló por napi átlagai és viszonyítási értékei">
       <div className="personal-sensor__reference-summary">
         {particulateRows.map((row) => <Fragment key={row.label}>
