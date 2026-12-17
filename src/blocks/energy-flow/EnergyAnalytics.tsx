@@ -2,12 +2,12 @@ import { useId, useMemo, useState } from "react";
 import { smoothPath } from "../../chartUtils";
 import { AtlasArea, AtlasHatch, AtlasPlotFrame } from "../../components/AtlasPlot";
 import { dateInputValue, isCurrentPeriod, periodLabel, timestampInPeriod } from "../../dateUtils";
-import { dateKey, dateTimeFormatter, dayFraction, dayTicks } from "../../timeZone";
+import { addCalendarDays, dateKey, dateTimeFormatter, dayTicks, startOfDay } from "../../timeZone";
 import { connectedSampleGap, latestObservation, observedPoints, observationSegments } from "../../observationQuality";
 import { DataFreshness } from "../../components/DataFreshness";
 import { batteryNetValue, gridNetValue } from "../../energyData";
 import { householdSummary } from "../bulgaria-energy/householdSummary";
-import { formatFixedNumber } from "../../formatUtils";
+import { formatFixedNumber, formatNumber } from "../../formatUtils";
 import type { BatteryTemperaturePoint, DashboardData, EnergyChartPoint, PeriodKey } from "../../types";
 import { ENERGY_SOURCE_COLORS } from "../../config/energyColors";
 import { BackToTop } from "../../components/BackToTop";
@@ -111,11 +111,16 @@ function batteryFlowLabel(value: number) {
   return "Akkumulátor — nincs áramlás";
 }
 
-function closestBatteryTemperature(points: BatteryTemperaturePoint[], timestamp: string) {
+function batterySocValue(point: EnergyChartPoint) {
+  const value = point.batterySoc;
+  return typeof value === "number" && value >= 0 && value <= 100 ? value : undefined;
+}
+
+function closestBatteryReading<T extends { timestamp: string }>(points: T[], timestamp: string) {
   const time = Date.parse(timestamp);
   const maxDistance = 2.5 * 60_000;
   let distance = Infinity;
-  let closest: BatteryTemperaturePoint | undefined;
+  let closest: T | undefined;
   for (const point of points) {
     const gap = Math.abs(Date.parse(point.timestamp) - time);
     if (gap <= maxDistance && gap < distance) { distance = gap; closest = point; }
@@ -132,7 +137,7 @@ function batteryTemperaturePlot(points: BatteryTemperaturePoint[]) {
   const low = Math.floor(Math.min(min, center - 2) / step) * step;
   const high = Math.ceil(Math.max(max, center + 2) / step) * step;
   return {
-    low, high, step,
+    low, high,
     ticks: Array.from({ length: Math.round((high - low) / step) + 1 }, (_, index) => low + index * step),
     segments: observationSegments(points, (point) => point.valueC, connectedSampleGap(points, 5 * 60_000, 15 * 60_000)),
   };
@@ -142,7 +147,7 @@ export function EnergyAnalytics({ data, period, anchor, customStart, customEnd, 
   const hatchId = useId();
   const [energyView, setEnergyView] = useState<"balance" | "sources">("balance");
   const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
-  const [hover, setHover] = useState<{ kind: "energy" | "temperature"; index: number } | null>(null);
+  const [hover, setHover] = useState<{ kind: "energy"; index: number } | { kind: "battery"; timestamp: string } | null>(null);
   const hovered = hover?.kind === "energy" ? hover.index : null;
 
   const points = useMemo(
@@ -157,14 +162,20 @@ export function EnergyAnalytics({ data, period, anchor, customStart, customEnd, 
       .filter((point) => Number.isFinite(point.valueC) && timestampInPeriod(point.timestamp, period, anchor, customStart, customEnd))
     : [], [data.solar.batteryTemperatureChart, data.connections?.solar.updatedAt, data.updatedAt, period, anchor, customStart, customEnd]);
   const temperaturePlot = useMemo(() => batteryTemperaturePlot(temperaturePoints), [temperaturePoints]);
+  const socPoints = useMemo(() => isLine ? points.flatMap((point) => {
+    const value = batterySocValue(point);
+    return point.timestamp && value !== undefined ? [{ timestamp: point.timestamp, value }] : [];
+  }) : [], [isLine, points]);
+  const hasBatterySoc = socPoints.length > 0;
+  const hasBatteryTemperature = temperaturePlot !== null;
   const stacked = !isLine && energyView === "sources";
   const sources = points.map((point) => householdSummary([point], false));
   const unit = isLine ? "kW" : "kWh";
   const width = 1000;
   const height = 330;
-  const rightMargin = 28;
-  const margin = { top: isLine ? 34 : 24, right: rightMargin, bottom: 46, left: 64 };
-  const plotWidth = width - margin.left - margin.right;
+  const margin = { top: isLine ? 34 : 24, right: hasBatteryTemperature ? 64 : 28, bottom: 46, left: 64 };
+  const plotRight = width - margin.right;
+  const plotWidth = plotRight - margin.left;
   const plotHeight = height - margin.top - margin.bottom;
   const bucketWidth = plotWidth / Math.max(points.length, 1);
   const seriesDefinitions = isLine ? [
@@ -183,16 +194,22 @@ export function EnergyAnalytics({ data, period, anchor, customStart, customEnd, 
   const availableSeries = seriesDefinitions.filter((series) => points.some((point) => Number.isFinite(series.value(point))));
   const isEnergySeriesVisible = (key: string) => !hiddenSeries.has(key);
   const lineSeries = availableSeries.filter((series) => isEnergySeriesVisible(series.key));
-  const hasBatterySoc = isLine && points.some((point) => Number.isFinite(point.batterySoc));
   const showBatterySoc = hasBatterySoc && isEnergySeriesVisible("batterySoc");
-  const hasBatteryTemperature = temperaturePoints.length > 0;
   const showBatteryTemperature = hasBatteryTemperature && isEnergySeriesVisible("batteryTemperature");
-  const toggleEnergySeries = (key: string) => setHiddenSeries((current) => {
-    const next = new Set(current);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    return next;
-  });
+  const showBatteryChart = showBatterySoc || showBatteryTemperature;
+  const batteryTimestamps = useMemo(() => [...new Set([
+    ...(showBatterySoc ? socPoints.map(({ timestamp }) => timestamp) : []),
+    ...(showBatteryTemperature ? temperaturePoints.map(({ timestamp }) => timestamp) : []),
+  ])].sort(), [showBatterySoc, showBatteryTemperature, socPoints, temperaturePoints]);
+  const toggleEnergySeries = (key: string) => {
+    setHover(null);
+    setHiddenSeries((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
   const values = points.flatMap((point) => lineSeries.map((series) => series.value(point)).filter((value): value is number => Number.isFinite(value)));
   const maxValue = Math.max(0, ...values, ...(stacked ? sources.filter((h) => h.hasBreakdown).map((h) => h.load) : []));
   const minValue = Math.min(0, ...values);
@@ -200,7 +217,11 @@ export function EnergyAnalytics({ data, period, anchor, customStart, customEnd, 
   const upper = Math.max(energyStep, Math.ceil(maxValue / energyStep) * energyStep);
   const lower = Math.floor(minValue / energyStep) * energyStep;
   const range = Math.max(upper - lower, 1);
-  const dayX = (timestamp?: string) => margin.left + (timestamp ? dayFraction(timestamp) : 0) * plotWidth;
+  const day = useMemo(() => {
+    const start = startOfDay(anchor);
+    return { start: start.getTime(), duration: addCalendarDays(start, 1).getTime() - start.getTime() };
+  }, [anchor]);
+  const dayX = (timestamp?: string) => margin.left + (timestamp ? (Date.parse(timestamp) - day.start) / day.duration : 0) * plotWidth;
   const lineX = (index: number) => dayX(points[index]?.timestamp);
   const bucketLeft = (index: number) => margin.left + index * bucketWidth;
   const bucketCenter = (index: number) => bucketLeft(index) + bucketWidth / 2;
@@ -211,21 +232,25 @@ export function EnergyAnalytics({ data, period, anchor, customStart, customEnd, 
   const y = (value: number) => margin.top + ((upper - value) / range) * plotHeight;
   const zeroY = y(0);
   const gridLines = Array.from({ length: Math.round((upper - lower) / energyStep) + 1 }, (_, index) => upper - index * energyStep);
-  const batteryPanelHeight = 78, socTop = height + 12;
-  const temperatureTop = showBatterySoc ? socTop + batteryPanelHeight + 28 : socTop;
-  const temperatureBottom = temperatureTop + batteryPanelHeight;
-  const chartBottom = showBatteryTemperature ? temperatureBottom : showBatterySoc ? socTop + batteryPanelHeight : height - margin.bottom;
-  const totalHeight = showBatterySoc || showBatteryTemperature ? chartBottom + 32 : height;
-  const socY = (value: number) => socTop + (1 - value / 100) * batteryPanelHeight;
+  const batteryTop = height + 12, batteryHeight = hasBatteryTemperature ? 110 : 78;
+  const batteryBottom = batteryTop + batteryHeight;
+  const chartBottom = showBatteryChart ? batteryBottom : height - margin.bottom;
+  const totalHeight = showBatteryChart ? batteryBottom + 32 : height;
+  const socY = (value: number) => batteryBottom - (value / 100) * batteryHeight;
   const temperatureY = (value: number) => temperaturePlot
-    ? temperatureBottom - (value - temperaturePlot.low) / (temperaturePlot.high - temperaturePlot.low) * batteryPanelHeight : temperatureBottom;
+    ? batteryBottom - (value - temperaturePlot.low) / (temperaturePlot.high - temperaturePlot.low) * batteryHeight : batteryBottom;
+  const socTicks = [0, 50, 100];
+  const batteryX = batteryTimestamps.map(dayX);
   const clockTicks = isLine ? dayTicks(anchor) : [];
   const columns = clockTicks.map(({ ratio }) => margin.left + ratio * plotWidth);
   const tickStep = points.length <= 12 ? 1 : Math.max(1, Math.ceil(points.length / 10));
-  const active = hovered === null ? null : points[hovered];
-  const temperatureFocus = showBatteryTemperature && hover?.kind === "temperature" ? temperaturePoints[hover.index] : undefined;
-  const activeTemperature = temperatureFocus ?? (showBatteryTemperature && active?.timestamp ? closestBatteryTemperature(temperaturePoints, active.timestamp) : undefined);
-  const activeTimestamp = temperatureFocus?.timestamp ?? active?.timestamp;
+  const active = hovered === null ? undefined : points[hovered];
+  const batteryFocus = showBatteryChart && hover?.kind === "battery" ? hover.timestamp : undefined;
+  const activeTimestamp = batteryFocus ?? active?.timestamp;
+  const activeSoc = showBatterySoc && activeTimestamp ? (batteryFocus ? closestBatteryReading(socPoints, batteryFocus)
+    : socPoints.find(({ timestamp }) => timestamp === activeTimestamp)) : undefined;
+  const activeTemperature = showBatteryTemperature && activeTimestamp ? closestBatteryReading(temperaturePoints, activeTimestamp) : undefined;
+  const timeNote = (timestamp: string) => timestamp !== activeTimestamp ? ` · ${clockFormatter.format(new Date(timestamp))}` : "";
   const activeGrid = active ? gridNetValue(active) : undefined;
   const activeBattery = active ? batteryNetValue(active) : undefined;
   const nextDisabled = period !== "custom" && isCurrentPeriod(period, anchor);
@@ -265,16 +290,16 @@ export function EnergyAnalytics({ data, period, anchor, customStart, customEnd, 
       </div>}
       <div className="chart-legend" aria-label="Jelmagyarázat">
         {availableSeries.map((series) => <button type="button" key={series.key} className={isEnergySeriesVisible(series.key) ? "" : "is-hidden"} aria-pressed={isEnergySeriesVisible(series.key)} onClick={() => toggleEnergySeries(series.key)}><i style={{ background: series.color }} />{series.label}</button>)}
-        {hasBatterySoc && <button type="button" className={showBatterySoc ? "" : "is-hidden"} aria-pressed={showBatterySoc} onClick={() => toggleEnergySeries("batterySoc")}><i style={{ background: lineInk.batterySoc }} />Akkutöltöttség · külön sáv</button>}
+        {hasBatterySoc && <button type="button" className={showBatterySoc ? "" : "is-hidden"} aria-pressed={showBatterySoc} onClick={() => toggleEnergySeries("batterySoc")}><i style={{ background: lineInk.batterySoc }} />Akkutöltöttség · %</button>}
         {hasBatteryTemperature && <button type="button" className={showBatteryTemperature ? "" : "is-hidden"} aria-pressed={showBatteryTemperature} onClick={() => toggleEnergySeries("batteryTemperature")}><i style={{ background: lineInk.batteryTemperature }} />Akkuhőmérséklet · °C</button>}
       </div>
       <div className={isLine ? "energy-chart atlas-chart" : "energy-chart"} onMouseLeave={() => setHover(null)}>
         {points.length || showBatteryTemperature ? (
           <>
             <svg viewBox={`0 0 ${width} ${totalHeight}`} role="img" aria-label={`${isLine ? "Folyamatos" : "Oszlopos"} energiagrafikon, ${periodLabel(period, anchor, customStart, customEnd)}`}>
-              {isLine && <><AtlasHatch id={hatchId} /><AtlasPlotFrame left={margin.left} top={margin.top} right={width - margin.right} bottom={height - margin.bottom} columns={columns} /></>}
-              {gridLines.map((value) => <g key={value}><line className="energy-gridline" x1={margin.left} x2={width - margin.right} y1={y(value)} y2={y(value)} /><text className="energy-axis-label" x={margin.left - 12} y={y(value) + 4} textAnchor="end">{formatAxisValue(value, energyStep)}</text></g>)}
-              <line className="energy-zero" x1={margin.left} x2={width - margin.right} y1={zeroY} y2={zeroY} />
+              {isLine && <><AtlasHatch id={hatchId} /><AtlasPlotFrame left={margin.left} top={margin.top} right={plotRight} bottom={height - margin.bottom} columns={columns} /></>}
+              {gridLines.map((value) => <g key={value}><line className="energy-gridline" x1={margin.left} x2={plotRight} y1={y(value)} y2={y(value)} /><text className="energy-axis-label" x={margin.left - 12} y={y(value) + 4} textAnchor="end">{formatAxisValue(value, energyStep)}</text></g>)}
+              <line className="energy-zero" x1={margin.left} x2={plotRight} y1={zeroY} y2={zeroY} />
               <text className="energy-axis-title" x={margin.left} y={isLine ? 21 : 14}>{isLine ? "Teljesítmény (kW)" : "Energia (kWh)"}</text>
 
               {hovered !== null && !isLine && <rect className="hover-band" x={bucketLeft(hovered)} y={margin.top} width={bucketWidth} height={plotHeight} />}
@@ -300,26 +325,37 @@ export function EnergyAnalytics({ data, period, anchor, customStart, customEnd, 
                 })}</g>;
               })}
 
-              {showBatterySoc && <g aria-label="Akkutöltöttség 0–100%">
-                <text x={margin.left} y={socTop - 8} className="energy-axis-title">Akkutöltöttség (%)</text>
-                <AtlasPlotFrame left={margin.left} top={socTop} right={width - margin.right} bottom={socTop + batteryPanelHeight} columns={columns} />
-                {[0, 50, 100].map((value) => <g key={value}><line className="energy-gridline" x1={margin.left} x2={width - margin.right} y1={socY(value)} y2={socY(value)} /><text className="energy-axis-label" x={margin.left - 12} y={socY(value) + 4} textAnchor="end">{value}%</text></g>)}
-                {pathsFor((point) => Number.isFinite(point.batterySoc) && point.batterySoc! >= 0 && point.batterySoc! <= 100 ? point.batterySoc : undefined, socY).map((coords, index) => <g key={index}><path d={smoothPath(coords)} fill="none" stroke={lineInk.batterySoc} strokeWidth="2.2" vectorEffect="non-scaling-stroke" />{coords.length === 1 && <circle cx={coords[0].x} cy={coords[0].y} r="3" fill={lineInk.batterySoc} />}</g>)}
-              </g>}
-
-              {showBatteryTemperature && temperaturePlot && <g aria-label="Az iSolarCloudban mért akkumulátor-hőmérséklet Celsius-fokban">
-                <text x={margin.left} y={temperatureTop - 8} className="energy-axis-title">Akkumulátor-hőmérséklet (°C)</text>
-                <AtlasPlotFrame left={margin.left} top={temperatureTop} right={width - margin.right} bottom={temperatureBottom} columns={columns} />
-                {temperaturePlot.ticks.map((value) => <g key={value}>
-                  <line className="energy-gridline" x1={margin.left} x2={width - margin.right} y1={temperatureY(value)} y2={temperatureY(value)} />
-                  <text className="energy-axis-label" x={margin.left - 12} y={temperatureY(value) + 4} textAnchor="end">{formatAxisValue(value, temperaturePlot.step)}</text>
-                </g>)}
-                {temperaturePlot.segments.map((segment) => segment.length === 1
-                  ? <circle key={segment[0].point.timestamp} cx={dayX(segment[0].point.timestamp)} cy={temperatureY(segment[0].value)} r="3" fill={lineInk.batteryTemperature} />
-                  : <polyline key={segment[0].point.timestamp} points={segment.map(({ point, value }) => `${dayX(point.timestamp)},${temperatureY(value)}`).join(" ")}
-                    fill="none" stroke={lineInk.batteryTemperature} strokeWidth="2.2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />)}
-                {temperaturePoints.map(({ timestamp }, index) => <rect key={timestamp} className="chart-hit" x={dayX(timestamp) - 3} y={temperatureTop} width={6}
-                  height={batteryPanelHeight} onMouseEnter={() => setHover({ kind: "temperature", index })} onMouseLeave={() => setHover(null)} />)}
+              {showBatteryChart && <g aria-label="Akkumulátor, közös időtengellyel">
+                <AtlasPlotFrame left={margin.left} top={batteryTop} right={plotRight} bottom={batteryBottom} columns={columns}
+                  rows={showBatterySoc ? socTicks.map(socY) : temperaturePlot?.ticks.map(temperatureY)} />
+                {showBatterySoc && <g aria-label="Bal tengely: akkutöltöttség, 0–100%">
+                  <text x={margin.left} y={batteryTop - 8} className="energy-axis-title" style={{ fill: lineInk.batterySoc }}>Akkutöltöttség (%)</text>
+                  <line x1={margin.left} x2={margin.left} y1={batteryTop} y2={batteryBottom} stroke={lineInk.batterySoc} vectorEffect="non-scaling-stroke" />
+                  {socTicks.map((value) => <g key={value}>
+                    <line x1={margin.left - 5} x2={margin.left} y1={socY(value)} y2={socY(value)} stroke={lineInk.batterySoc} vectorEffect="non-scaling-stroke" />
+                    <text className="energy-axis-label" x={margin.left - 10} y={socY(value) + 4} textAnchor="end" style={{ fill: lineInk.batterySoc }}>{value}%</text>
+                  </g>)}
+                  {pathsFor(batterySocValue, socY).map((coords, index) => <g key={index}><path d={smoothPath(coords)} fill="none" stroke={lineInk.batterySoc} strokeWidth="2.2" vectorEffect="non-scaling-stroke" />{coords.length === 1 && <circle cx={coords[0].x} cy={coords[0].y} r="3" fill={lineInk.batterySoc} />}</g>)}
+                </g>}
+                {showBatteryTemperature && temperaturePlot && <g aria-label="Jobb tengely: akkumulátor-hőmérséklet, Celsius-fokban">
+                  <text x={plotRight} y={batteryTop - 8} textAnchor="end" className="energy-axis-title" style={{ fill: lineInk.batteryTemperature }}>Akkuhőmérséklet (°C)</text>
+                  <line x1={plotRight} x2={plotRight} y1={batteryTop} y2={batteryBottom} stroke={lineInk.batteryTemperature} vectorEffect="non-scaling-stroke" />
+                  {temperaturePlot.ticks.map((value) => <g key={value}>
+                    <line x1={plotRight} x2={plotRight + 5} y1={temperatureY(value)} y2={temperatureY(value)} stroke={lineInk.batteryTemperature} vectorEffect="non-scaling-stroke" />
+                    <text className="energy-axis-label" x={plotRight + 10} y={temperatureY(value) + 4} style={{ fill: lineInk.batteryTemperature }}>{formatNumber(value, 1)} °C</text>
+                  </g>)}
+                  {temperaturePlot.segments.map((segment) => segment.length === 1
+                    ? <circle key={segment[0].point.timestamp} cx={dayX(segment[0].point.timestamp)} cy={temperatureY(segment[0].value)} r="3" fill={lineInk.batteryTemperature} />
+                    : <polyline key={segment[0].point.timestamp} points={segment.map(({ point, value }) => `${dayX(point.timestamp)},${temperatureY(value)}`).join(" ")}
+                      fill="none" stroke={lineInk.batteryTemperature} strokeWidth="2.2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />)}
+                </g>}
+                {batteryTimestamps.map((timestamp, index) => {
+                  const x = batteryX[index];
+                  const left = Math.max(x - 5, index ? (batteryX[index - 1] + x) / 2 : margin.left);
+                  const right = Math.min(x + 5, index + 1 < batteryX.length ? (x + batteryX[index + 1]) / 2 : plotRight);
+                  return <rect key={timestamp} className="chart-hit" x={left} y={batteryTop} width={right - left} height={batteryHeight}
+                    onMouseEnter={() => setHover({ kind: "battery", timestamp })} onMouseLeave={() => setHover(null)} />;
+                })}
               </g>}
 
               {clockTicks.map((tick, index) => <text key={tick.label} className="energy-x-label" x={columns[index]} y={totalHeight - 12} textAnchor={tick.ratio === 0 ? "start" : tick.ratio === 1 ? "end" : "middle"}>{tick.label}</text>)}
@@ -327,16 +363,16 @@ export function EnergyAnalytics({ data, period, anchor, customStart, customEnd, 
                 <g key={`tick-${point.label}-${index}`}>
                   {!isLine && (index % tickStep === 0 || index === points.length - 1) && <text className="energy-x-label" x={pointX(index)} y={height - 16} textAnchor="middle">{axisPointLabel(point, period)}</text>}
                   <rect className="chart-hit" x={isLine ? lineX(index) - 2 : bucketLeft(index)} y={margin.top} width={isLine ? 4 : bucketWidth}
-                    height={(showBatteryTemperature ? temperatureTop - 14 : totalHeight - 25) - margin.top} onMouseEnter={() => setHover({ kind: "energy", index })} onMouseLeave={() => setHover(null)} />
+                    height={showBatteryChart ? plotHeight : totalHeight - margin.top - 25} onMouseEnter={() => setHover({ kind: "energy", index })} onMouseLeave={() => setHover(null)} />
                 </g>
               ))}
               {isLine && activeTimestamp && <line className="hover-line" x1={dayX(activeTimestamp)} x2={dayX(activeTimestamp)} y1={margin.top} y2={chartBottom} />}
             </svg>
-            {(active || temperatureFocus) && <div className="chart-tooltip"><strong>{tooltipPointLabel(active ?? { label: "", timestamp: temperatureFocus?.timestamp }, period)}</strong>
+            {(active || batteryFocus) && <div className="chart-tooltip"><strong>{tooltipPointLabel(active ?? { label: "", timestamp: batteryFocus }, period)}</strong>
               {active && lineSeries.map((series) => { const value = series.value(active); return Number.isFinite(value) ? <span key={series.key}>{isLine && series.key === "grid" ? gridFlowLabel(activeGrid!) : isLine && series.key === "battery" ? batteryFlowLabel(activeBattery!) : series.label}<b>{formatValue(isLine ? Math.abs(value!) : value!, unit)}</b></span> : null; })}
               {active && stacked && !sources[hovered!]?.hasBreakdown && <span>Nincs megbízható forrásbontás</span>}
-              {showBatterySoc && Number.isFinite(active?.batterySoc) && <span>Akku töltöttség <b>{formatFixedNumber(active!.batterySoc!, 0)}%</b></span>}
-              {activeTemperature && <span>Akkuhőmérséklet{active?.timestamp !== undefined && active.timestamp !== activeTemperature.timestamp && ` · ${clockFormatter.format(new Date(activeTemperature.timestamp))}`} <b>{formatFixedNumber(activeTemperature.valueC, 1)} °C</b></span>}
+              {activeSoc && <span>Akkutöltöttség{timeNote(activeSoc.timestamp)} <b>{formatFixedNumber(activeSoc.value, 0)}%</b></span>}
+              {activeTemperature && <span>Akkuhőmérséklet{timeNote(activeTemperature.timestamp)} <b>{formatFixedNumber(activeTemperature.valueC, 1)} °C</b></span>}
             </div>}
           </>
         ) : <div className="chart-empty"><strong>Nincs adat ebben az időszakban</strong><span>Válassz másik dátumot, vagy várd meg a következő adatfrissítést.</span></div>}
