@@ -2,6 +2,12 @@
 // empty unit; only then use the same point's declared queryDeviceList unit.
 // getPowerStationData supplies p83033_unit / p83106_unit for its power lists.
 export const SUNGROW_FLOW_SCHEMA = 4;
+export const SUNGROW_BATTERY_TEMPERATURE_POINT = "p13143";
+
+export function sungrowDayHistoryDays(raw = process.env.SUNGROW_DAY_HISTORY_DAYS) {
+  const days = Number(raw);
+  return Number.isFinite(days) ? Math.max(7, Math.min(62, Math.trunc(days))) : 31;
+}
 
 function scalar(value) {
   if (value && typeof value === "object") {
@@ -24,6 +30,16 @@ export function powerKw(value, unit) {
     throw new Error(`Sungrow teljesítmény: hiányzó vagy ismeretlen mértékegység (${declaredUnit ?? "nincs"}).`);
   }
   return amount * scale;
+}
+
+function batteryTemperatureC(raw, declaredUnit) {
+  const unit = String(scalar(raw?.unit) ?? "").trim() || String(scalar(declaredUnit) ?? "").trim();
+  if (!/^(?:°?c)$/i.test(unit.normalize("NFKC").replace(/\s/g, ""))) return undefined;
+  const value = scalar(raw);
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return undefined;
+  const degrees = Number(value);
+  // Reject out-of-range/sentinel readings, not temperatures outside the rated operating band.
+  return degrees >= -100 && degrees <= 150 ? degrees : undefined;
 }
 
 export function devicePointUnits(pointData) {
@@ -58,7 +74,10 @@ export function extractDeviceSamples(root, pointFields, parseTimestamp, pointUni
         if (raw === undefined || raw === null) continue;
         const number = scalar(raw);
         if (number === undefined || number === null || String(number).trim() === "") continue;
-        const value = powerFields.has(field) ? powerKw(raw, pointUnits[pointId]) : Number(number);
+        const unit = pointUnits[pointId];
+        const value = field === "temperatureC"
+          ? batteryTemperatureC(raw, unit || (pointId === SUNGROW_BATTERY_TEMPERATURE_POINT ? "°C" : undefined))
+          : powerFields.has(field) ? powerKw(raw, unit) : Number(number);
         if (Number.isFinite(value)) {
           row[field] = value;
           if (field === "soc") row.socUnit = scalar(raw?.unit);
@@ -69,6 +88,14 @@ export function extractDeviceSamples(root, pointFields, parseTimestamp, pointUni
     queue.push(...Object.values(item).filter((value) => value && typeof value === "object"));
   }
   return [...rows.values()].sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+}
+
+export function batteryTemperatureSeries(samples, start, end, collectedAt) {
+  return samples.flatMap(({ timestamp, temperatureC }) => {
+    const time = Date.parse(timestamp);
+    return Number.isFinite(temperatureC) && time >= start && time < end && time <= collectedAt
+      ? [{ timestamp, valueC: temperatureC }] : [];
+  });
 }
 
 export function batteryFlowKw(pv, load, grid, measuredBattery) {

@@ -1,10 +1,10 @@
 import { dateFromInput, endOfWeek, startOfWeek, timestampInPeriod } from "../../dateUtils";
 import { addCalendarDays, addCalendarMonths, dateKey, startOfDay } from "../../timeZone";
 import { isValidClimateValues } from "../../../shared/climateValidity.mjs";
-import type { PeriodKey } from "../../types";
+import type { BatteryTemperaturePoint, PeriodKey } from "../../types";
 import type { GoveeReading, PersonalSensorData, SensorChartPoint, SensorMetric, SensorPoint, ThermostatReading } from "./types";
 
-const SENSOR_METRICS: SensorMetric[] = ["pm25", "pm10", "temperature", "humidity", "pressure", "indoorTemperature", "goveeTemperature", "goveeHumidity"];
+const SENSOR_METRICS: SensorMetric[] = ["pm25", "pm10", "temperature", "humidity", "pressure", "indoorTemperature", "goveeTemperature", "goveeHumidity", "batteryTemperature"];
 
 export function currentTemperatures(data: PersonalSensorData | null, now: number) {
   const temperature = (sample: ThermostatReading | undefined, maxAgeMinutes: number, stale = false) => {
@@ -47,6 +47,14 @@ export function goveeSensorPoints(points: GoveeReading[], now = Date.now()): Sen
   return readingsInChartSlots(points, now, ({ temperature, humidity }) => isValidClimateValues(temperature, humidity) ? {
     goveeTemperature: temperature, goveeHumidity: humidity,
   } : null);
+}
+
+export function batterySensorPoints(points: BatteryTemperaturePoint[], now = Date.now()): SensorPoint[] {
+  return points.flatMap(({ timestamp, valueC }) => {
+    const time = Date.parse(timestamp);
+    return Number.isFinite(valueC) && Number.isFinite(time) && time <= now
+      ? [{ timestamp, batteryTemperature: valueC, observedAt: { batteryTemperature: timestamp } }] : [];
+  });
 }
 
 /** Align only the readout, not the line paths. A sample from one source

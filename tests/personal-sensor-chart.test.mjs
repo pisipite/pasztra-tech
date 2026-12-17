@@ -20,7 +20,7 @@ const dateUrl = await moduleUrl("../src/dateUtils.ts", { "./timeZone": timeUrl }
 const sensorUrl = await moduleUrl("../src/blocks/personal-sensor/sensorData.ts", {
   "../../timeZone": timeUrl, "../../dateUtils": dateUrl, "../../../shared/climateValidity.mjs": climateUrl,
 });
-const { currentTemperatures, sensorChartData, recentSensorTrend, thermostatSensorPoints, goveeSensorPoints, sensorChartReadout } = await import(sensorUrl);
+const { currentTemperatures, sensorChartData, recentSensorTrend, thermostatSensorPoints, goveeSensorPoints, batterySensorPoints, sensorChartReadout } = await import(sensorUrl);
 const plotHelpers = await moduleUrl("../src/blocks/personal-sensor/sensorPlot.ts", {});
 const { closestSensorPoint, finishSensorGesture, moveSensorGesture, panSensorPlot, sensorValueAxis, startSensorGesture, timeAt, zoomSensorPlot } = await import(plotHelpers);
 const jsxModules = { "react": import.meta.resolve("react"), "react/jsx-runtime": import.meta.resolve("react/jsx-runtime") };
@@ -223,6 +223,21 @@ test("a pinch zooms around the two fingers and releasing either one does not sel
   const drag = moveSensorGesture(startSensorGesture(null, pinch.window, first), bounds, { ...first, x: 160, ratio: 8 / 15 });
   assert.ok(drag.window.start < pinch.window.start);
   assert.equal(finishSensorGesture(drag, { ...first, x: 160, ratio: 8 / 15 }, false).tap, null);
+});
+
+test("the battery view keeps exact times and uses all available readings for the monthly range", () => {
+  const first = { timestamp: "2026-10-30T10:02:43.000Z", valueC: -5 }, second = { timestamp: "2026-10-30T10:07:17.000Z", valueC: 0 };
+  const battery = batterySensorPoints([first, second, { timestamp: "2026-10-30T13:03:00.000Z", valueC: 12 }], now);
+  const day = sensorChartData(battery, "day", anchor, "", "", now);
+  assert.deepEqual(day.data.map(({ timestamp, batteryTemperature }) => [timestamp, batteryTemperature]), [[first.timestamp, -5], [second.timestamp, 0]]);
+  const month = sensorChartData(battery, "month", anchor, "", "", now);
+  assert.equal(month.data[0].batteryTemperature, -2.5);
+  assert.deepEqual(month.data[0].ranges.batteryTemperature, { min: -5, max: 0 });
+  const html = renderToStaticMarkup(createElement(SensorReadoutFields, {
+    point: day.data[1], visible: [{ key: "batteryTemperature", label: "Akkumulátor-hőmérséklet", unit: "°C" }], period: "day", resolution: "sample",
+  }));
+  assert.match(html, /Mérés időpontja<\/dt><dd><time[^>]+>okt\. 30\. 12:07<\/time>/);
+  assert.match(html, /Akkumulátor-hőmérséklet<\/dt><dd><strong[^>]*>0 °C<\/strong>/);
 });
 
 test("the readout keeps a separate cell for each series, even when a value is missing", () => {

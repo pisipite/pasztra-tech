@@ -35,9 +35,10 @@ const measuredTime = dateTimeFormatter({ month: "short", day: "numeric", hour: "
 export function SensorReadoutFields({ point, period, resolution, visible }: Pick<Props, "period" | "resolution" | "visible"> & { point: SensorChartPoint }) {
   const date = new Date(point.timestamp);
   const daily = resolution === "day";
+  const exactBatteryReading = resolution === "sample" && visible[0]?.key === "batteryTemperature";
   return <dl className="personal-sensor__readout-fields">
     <div className="personal-sensor__readout-field">
-      <dt>{daily ? "Dátum" : "Idősáv kezdete"}</dt>
+      <dt>{daily ? "Dátum" : exactBatteryReading ? "Mérés időpontja" : "Idősáv kezdete"}</dt>
       <dd><time className="personal-sensor__readout-value" dateTime={point.timestamp}>{(daily ? fullDate : measuredTime).format(date)}</time></dd>
     </div>
     {visible.map(({ key, label, unit }) => {

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  SUNGROW_FLOW_SCHEMA, powerKw, powerKwList, devicePointUnits, extractDeviceSamples,
-  batteryFlowKw, isCurrentSungrowDay,
+  SUNGROW_FLOW_SCHEMA, SUNGROW_BATTERY_TEMPERATURE_POINT, powerKw, powerKwList, devicePointUnits, extractDeviceSamples,
+  batteryTemperatureSeries, batteryFlowKw, isCurrentSungrowDay,
 } from "../scripts/sungrow-power.mjs";
 
 const closeTo = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-10, `${actual} ≠ ${expected}`);
@@ -50,6 +50,35 @@ test("battery charge and discharge use their own units, not a combined maximum",
   assert.equal(point.socUnit, "%");
   assert.equal(point.timestamp, "2026-10-19T05:20:00.000Z");
   assert.equal(samples[0].points.p13126.value, 80, "input remains unchanged");
+});
+
+test("the battery temperature point holds Celsius, including zero and negative measurements", () => {
+  const temperature = SUNGROW_BATTERY_TEMPERATURE_POINT;
+  const samples = extractDeviceSamples([
+    { time_stamp: "2026-10-19T05:00:00Z", p13019: 28 }, // inverter temperature is not battery temperature
+    { time_stamp: "2026-10-19T05:05:00Z", points: { [temperature]: { value_float: 0, unit: "℃" } } },
+    { time_stamp: "2026-10-19T05:10:00Z", [temperature]: { value: "-6.5", unit: "" } },
+    { time_stamp: "2026-10-19T05:15:00Z", [temperature]: { value: 65, unit: "W" }, p13126: { value: 200, unit: "W" } },
+    { time_stamp: "2026-10-19T05:20:00Z", [temperature]: { valid: false, value: 0 } },
+    { time_stamp: "2026-10-19T05:25:00Z", [temperature]: { value: "" } },
+    { time_stamp: "2026-10-19T05:30:00Z", [temperature]: 65535 },
+    { time_stamp: "2026-10-19T05:35:00Z", [temperature]: true },
+  ], { [temperature]: "temperatureC", p13126: "chargeKw" }, parseTimestamp);
+  assert.deepEqual(samples.map(({ temperatureC, chargeKw }) => [temperatureC, chargeKw]), [[0, undefined], [-6.5, undefined], [undefined, 0.2]]);
+});
+
+test("the temperature curve keeps its own time stamps and leaves future or missing samples out", () => {
+  const points = [
+    { timestamp: "2026-10-18T20:55:00.000Z", temperatureC: 25 },
+    { timestamp: "2026-10-19T05:02:00.000Z", temperatureC: -2.5 },
+    { timestamp: "2026-10-19T05:10:00.000Z" },
+    { timestamp: "2026-10-19T05:23:00.000Z", temperatureC: 0 },
+    { timestamp: "2026-10-19T05:35:00.000Z", temperatureC: 3 },
+  ];
+  const from = Date.parse("2026-10-18T21:00:00Z"), to = Date.parse("2026-10-19T21:00:00Z");
+  assert.deepEqual(batteryTemperatureSeries(points, from, to, Date.parse("2026-10-19T05:30:00Z")), [
+    { timestamp: points[1].timestamp, valueC: -2.5 }, { timestamp: points[3].timestamp, valueC: 0 },
+  ]);
 });
 
 test("PV/load power lists respect declared units and preserve missing positions", () => {

@@ -135,3 +135,28 @@ test("the Govee snapshot is independent of the outdoor archive and a failed poll
   assert.deepEqual(stale.govee, { ...govee, status: "stale", checkedAt: later.toISOString() });
   assert.deepEqual((await refresh(later)).govee, stale.govee, "local outdoor refresh preserves the separately collected readings");
 });
+
+test("the published personal sensor reuses measured Sungrow temperatures and retains them through local refreshes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "personal-sensor-battery-"));
+  const historyFile = join(root, "history.json"), outputFile = join(root, "public.json");
+  const sample = { timestamp: "2026-10-30T20:04:43.000Z", valueC: -2.5 };
+  const freezing = { timestamp: "2026-10-30T20:07:09.000Z", valueC: 0 };
+  const refresh = (at, batteryTemperatureChart) => fetchPersonalSensor(at, {
+    historyFile, outputFile, batteryTemperatureChart, thermostat: { env: {} }, fetchImpl: async () => new Response(null, { status: 503 }),
+  });
+  const first = await refresh(now, Promise.resolve([
+    freezing, { ...sample, valueC: 12 }, sample, null,
+    { timestamp: "2026-10-30T20:05:00Z", valueC: null },
+    { timestamp: "2026-10-30T20:09:00Z", valueC: 17 },
+    { timestamp: "2026-07-30T20:05:00Z", valueC: 45 },
+  ]));
+  assert.deepEqual(first.batteryTemperatureChart, [sample, freezing]);
+  assert.deepEqual(first.points, []);
+  assert.deepEqual(first.latest, {}, "battery readings do not enter the outdoor metrics or dew point");
+  assert.deepEqual(JSON.parse(await readFile(outputFile, "utf8")).batteryTemperatureChart, [sample, freezing]);
+  assert.equal(JSON.parse(await readFile(historyFile, "utf8")).batteryTemperatureChart, undefined, "the private Sungrow archive already holds these readings");
+  const later = new Date(now.getTime() + 20 * 60_000);
+  assert.deepEqual((await refresh(later)).batteryTemperatureChart, [sample, freezing]);
+  const replacement = { ...freezing, valueC: 0.1 };
+  assert.deepEqual((await refresh(later, [replacement])).batteryTemperatureChart, [sample, replacement]);
+});

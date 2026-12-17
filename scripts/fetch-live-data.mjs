@@ -15,7 +15,7 @@ import { fetchAirQuality } from "./air-quality.mjs";
 import { fetchPersonalSensor } from "./personal-sensor.mjs";
 import { mergeDashboard, mergeEnergyMix, retainNews, sourceWarning } from "./retained-data.mjs";
 import { TIME_ZONE, dateKey, dateTimeFormatter } from "../shared/timeZone.mjs";
-import { SUNGROW_FLOW_SCHEMA, powerKwList, devicePointUnits, extractDeviceSamples, batteryFlowKw, isCurrentSungrowDay, integratePowerDay } from "./sungrow-power.mjs";
+import { SUNGROW_FLOW_SCHEMA, SUNGROW_BATTERY_TEMPERATURE_POINT, powerKwList, devicePointUnits, extractDeviceSamples, batteryTemperatureSeries, batteryFlowKw, isCurrentSungrowDay, integratePowerDay, sungrowDayHistoryDays } from "./sungrow-power.mjs";
 
 // Provider calendar dates and Sungrow's zone-less timestamps belong to Bulgaria,
 // including local runs on Windows. Stored ISO timestamps still represent UTC.
@@ -32,7 +32,7 @@ const pad = (value) => String(value).padStart(2, "0");
 const dayId = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
 const monthId = dayId.slice(0, 6);
 const yearId = dayId.slice(0, 4);
-const sungrowDayRetention = Math.max(7, Math.min(62, numberFromEnvironment("SUNGROW_DAY_HISTORY_DAYS", 31)));
+const sungrowDayRetention = sungrowDayHistoryDays();
 
 function numberFromEnvironment(name, fallback) {
   const value = Number(process.env[name]);
@@ -213,7 +213,7 @@ function findBatteryDevice(root) {
       charge: "p13126",
       discharge: "p13150",
       soc,
-      temperature: ids.has("p13143") ? "p13143" : undefined,
+      temperature: ids.has(SUNGROW_BATTERY_TEMPERATURE_POINT) ? SUNGROW_BATTERY_TEMPERATURE_POINT : undefined,
       voltage: ids.has("p13138") ? "p13138" : undefined,
     };
   }
@@ -282,7 +282,9 @@ function dayIdFor(value) {
   return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}`;
 }
 
-function buildDayCharts(date, production, load, batterySamples = [], gridSamples = []) {
+function buildDayCharts(date, production, load, batteryTelemetry, gridTelemetry) {
+  const { samples: batterySamples, temperatureChart: batteryTemperatureChart } = batteryTelemetry;
+  const { samples: gridSamples } = gridTelemetry;
   const chart = production.map((value, index) => {
     const minute = Math.floor((index / Math.max(production.length - 1, 1)) * 1439);
     return { label: `${pad(Math.floor(minute / 60))}:${pad(minute % 60)}`, value };
@@ -315,7 +317,7 @@ function buildDayCharts(date, production, load, batterySamples = [], gridSamples
       } : {}),
     };
   }).filter((point) => Date.parse(point.timestamp) <= now.getTime());
-  return { flowSchema: SUNGROW_FLOW_SCHEMA, chart: chart.slice(0, energyChart.length), energyChart };
+  return { flowSchema: SUNGROW_FLOW_SCHEMA, chart: chart.slice(0, energyChart.length), energyChart, batteryTemperatureChart };
 }
 
 function summarizeHouseholdDay(dateKey, dayData) {
@@ -365,14 +367,21 @@ async function getArchivedSungrowDays(psId, currentDayCharts, devices, currentTe
     const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offset);
     return { date, key: localDateKey(date) };
   });
-  const results = new Map([[localDateKey(now), currentDayCharts]]);
-  if (currentTelemetryComplete) await writeCachedSungrowDay(localDateKey(now), currentDayCharts);
+  const currentKey = localDateKey(now);
+  const retained = currentDayCharts.batteryTemperatureChart?.length ? null : await readCachedSungrowDay(currentKey);
+  const today = retained?.batteryTemperatureChart?.length
+    ? { ...currentDayCharts, batteryTemperatureChart: retained.batteryTemperatureChart } : currentDayCharts;
+  const results = new Map([[currentKey, today]]);
+  if (currentTelemetryComplete) await writeCachedSungrowDay(currentKey, today);
 
   const missing = [];
+  const temperatureBackfill = [];
   for (const item of requested.slice(1)) {
     const cached = await readCachedSungrowDay(item.key);
-    if (cached) results.set(item.key, cached);
-    else missing.push(item);
+    if (cached) {
+      results.set(item.key, cached);
+      if (!Array.isArray(cached.batteryTemperatureChart)) temperatureBackfill.push({ ...item, cached });
+    } else missing.push(item);
   }
 
   for (let index = 0; index < missing.length; index += 4) {
@@ -387,7 +396,7 @@ async function getArchivedSungrowDays(psId, currentDayCharts, devices, currentTe
         const production = powerKwList(deepFind(response, ["p83033List"]), deepFind(response, ["p83033Unit"]));
         const load = powerKwList(deepFind(response, ["p83106List"]), deepFind(response, ["p83106Unit"]));
         if (!production.length) return null;
-        const value = buildDayCharts(date, production, load, battery.samples, grid.samples);
+        const value = buildDayCharts(date, production, load, battery, grid);
         // A transient failure must not cache an incomplete migration forever.
         if (battery.complete && grid.complete) await writeCachedSungrowDay(key, value);
         return [key, value];
@@ -398,6 +407,21 @@ async function getArchivedSungrowDays(psId, currentDayCharts, devices, currentTe
     }));
     fetched.filter(Boolean).forEach(([key, value]) => results.set(key, value));
   }
+
+  // Older caches still contain valid power data. Backfill just this additional
+  // point in small batches instead of forcing a full archive rebuild.
+  const sensor = currentDayCharts.batteryTemperatureChart?.length ? findBatteryDevice(devices) : null;
+  if (sensor?.temperature) await Promise.all(temperatureBackfill.slice(0, 2).map(async ({ date, key, cached }) => {
+    try {
+      const response = await queryDeviceTelemetry(sensor.psKey, [sensor.temperature], date);
+      const samples = extractDeviceSamples(response, { [sensor.temperature]: "temperatureC" }, parseSungrowTimestamp, sensor.units);
+      const value = { ...cached, batteryTemperatureChart: temperaturesForDay(samples, date) };
+      await writeCachedSungrowDay(key, value);
+      results.set(key, value);
+    } catch (error) {
+      console.error(`Sungrow akkuhőmérséklet (${key}): ${error.message}`);
+    }
+  }));
 
   console.log(`Sungrow részletes napi archívum: ${results.size}/${requested.length} nap.`);
   return results;
@@ -471,6 +495,12 @@ async function queryDeviceTelemetry(psKey, points, date) {
   ]);
 }
 
+function temperaturesForDay(samples, date) {
+  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  const end = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1);
+  return batteryTemperatureSeries(samples, start.getTime(), end.getTime(), now.getTime());
+}
+
 async function getBatteryTelemetry(devices, date = now) {
   const batteryDevice = findBatteryDevice(devices);
   if (!batteryDevice) {
@@ -479,19 +509,24 @@ async function getBatteryTelemetry(devices, date = now) {
   }
 
   const required = [batteryDevice.charge, batteryDevice.discharge, batteryDevice.soc];
-  if (localDateKey(date) === localDateKey(now)) console.log(`Sungrow akkumulátor-pontok egysége: töltés ${batteryDevice.units[batteryDevice.charge] ?? "ismeretlen"}, leadás ${batteryDevice.units[batteryDevice.discharge] ?? "ismeretlen"}.`);
-  const optional = localDateKey(date) === localDateKey(now)
-    ? [batteryDevice.temperature, batteryDevice.voltage].filter(Boolean) : [];
+  const currentDay = localDateKey(date) === localDateKey(now);
+  if (currentDay) console.log(`Sungrow akkumulátor-pontok egysége: töltés ${batteryDevice.units[batteryDevice.charge] ?? "ismeretlen"}, leadás ${batteryDevice.units[batteryDevice.discharge] ?? "ismeretlen"}.`);
+  const optional = [batteryDevice.temperature, currentDay && batteryDevice.voltage].filter(Boolean);
+  let temperatureRequested = Boolean(batteryDevice.temperature);
   try {
     const response = await queryDeviceTelemetry(batteryDevice.psKey, [...required, ...optional], date)
       .catch((error) => {
         if (!optional.length) throw error;
+        temperatureRequested = false;
         console.error(`Sungrow opcionális akkumulátor-adatok: ${error.message}; csak a szükséges pontok újrapróbálása.`);
         return queryDeviceTelemetry(batteryDevice.psKey, required, date);
       });
     const samples = normalizeBatterySoc(extractBatterySamples(response, batteryDevice), batteryDevice.soc);
-    console.log(`Sungrow akkumulátor (${localDateKey(date)}): ${samples.length} minta, ellenőrzött mértékegységgel.`);
-    return { samples, complete: samples.some((sample) => Number.isFinite(sample.chargeKw) && Number.isFinite(sample.dischargeKw)) };
+    const temperatureChart = temperatureRequested ? temperaturesForDay(samples, date) : undefined;
+    const temperatureStatus = !batteryDevice.temperature ? "a készülék nem listázza a p13143 pontot"
+      : temperatureChart ? `${temperatureChart.length} minta` : "nem érkezett válasz";
+    console.log(`Sungrow akkumulátor (${localDateKey(date)}): ${samples.length} minta; hőmérséklet: ${temperatureStatus}.`);
+    return { samples, temperatureChart, complete: samples.some((sample) => Number.isFinite(sample.chargeKw) && Number.isFinite(sample.dischargeKw)) };
   } catch (error) {
     console.error(`Sungrow akkumulátor (${localDateKey(date)}): ${error.message}`);
     return { samples: [], complete: false };
@@ -694,11 +729,10 @@ async function getSungrow() {
   const selfConsumptionPct = currentPowerKw > 0 ? Math.round((usedDirectly / currentPowerKw) * 100) : 0;
   const co2Factor = numberValue(process.env.CO2_KG_PER_KWH, 0.233);
 
-  const today = buildDayCharts(now, production, load, battery.samples, grid.samples);
-  const todayChart = today.chart;
-  const todayEnergy = today.energyChart;
   const telemetryComplete = battery.complete && grid.complete;
-  const dayHistory = await getArchivedSungrowDays(psId, today, devices, telemetryComplete);
+  const currentDay = buildDayCharts(now, production, load, battery, grid);
+  const dayHistory = await getArchivedSungrowDays(psId, currentDay, devices, telemetryComplete);
+  const { chart: todayChart, energyChart: todayEnergy, batteryTemperatureChart } = dayHistory.get(localDateKey(now));
   const monthChart = dailyEnergy.map((value, index) => ({ label: `${index + 1}.`, value }));
   const yearChart = monthlyEnergy.map((value, index) => ({ label: ["Jan", "Feb", "Már", "Ápr", "Máj", "Jún", "Júl", "Aug", "Szept", "Okt", "Nov", "Dec"][index] ?? String(index + 1), value }));
   const dailyEnergyReport = energyHistory.daily;
@@ -726,7 +760,7 @@ async function getSungrow() {
     metrics: {
       status: telemetryComplete ? "online" : "warning",
       currentPowerKw,
-      batteryTemperatureC: latestBatteryValue("temperatureC"),
+      batteryTemperatureC: batteryTemperatureChart?.at(-1)?.valueC,
       batteryVoltageV: latestBatteryValue("voltageV"),
       todayKwh,
       monthKwh,
@@ -749,6 +783,7 @@ async function getSungrow() {
       year: yearEnergy,
     },
     dayHistory,
+    batteryTemperatureChart,
   };
 }
 
@@ -1102,6 +1137,9 @@ async function optionalSource(name, fetcher) {
 
 const previousNews = await readPublished("energy-news");
 const previousMix = await readPublished("bulgaria-energy-mix");
+const sungrowTask = optionalSource("Sungrow", getSungrow);
+const batteryTemperatureChart = sungrowTask.then((collection) => collection
+  ? [...collection.dayHistory.values()].flatMap((day) => day.batteryTemperatureChart ?? []) : undefined);
 const goveeTask = optionalSource("Govee", collectGovee);
 const goveeSnapshot = process.env.GOVEE_API_KEY?.trim() ? goveeTask.then((collection) => collection?.snapshot ?? {
   model: process.env.GOVEE_DEVICE_SKU?.trim() || null,
@@ -1109,13 +1147,13 @@ const goveeSnapshot = process.env.GOVEE_API_KEY?.trim() ? goveeTask.then((collec
   checkedAt: now.toISOString(), status: "unavailable", points: [],
 }) : undefined;
 const [sungrow, govee, forecast, bulgariaMix, energyNews, airQuality, personalSensor] = await Promise.all([
-  optionalSource("Sungrow", getSungrow),
+  sungrowTask,
   goveeTask,
   optionalSource("Előrejelzés", getSolarForecast),
   optionalSource("Bulgária energiamix", getBulgariaEnergyMix),
   optionalSource("Bolgár energiahírek", async () => addHungarianNewsTranslations(await fetchEnergyNews(now), { previousItems: previousNews?.items, requestedUrl: "" })),
   optionalSource("Szálló por", () => fetchAirQuality(now)),
-  optionalSource("Saját szenzor", () => fetchPersonalSensor(now, { goveeSnapshot })),
+  optionalSource("Saját szenzor", () => fetchPersonalSensor(now, { goveeSnapshot, batteryTemperatureChart })),
 ]);
 await mkdir(outputDir, { recursive: true });
 const warnings = [
@@ -1130,7 +1168,7 @@ const warnings = [
 for (const range of ["today", "7d", "30d", "year"]) {
   const dashboard = mergeDashboard({
     previous: await readPublished(`dashboard-${range}`), now, warnings, forecast,
-    solar: sungrow && { ...sungrow.metrics, chart: sungrow.charts[range], energyChart: sungrow.energyCharts[range] },
+    solar: sungrow && { ...sungrow.metrics, chart: sungrow.charts[range], energyChart: sungrow.energyCharts[range], batteryTemperatureChart: range === "today" ? sungrow.batteryTemperatureChart : undefined },
     govee: govee && { devices: govee.devices, chart: govee.charts[range] },
   });
   await writeFile(resolve(outputDir, `dashboard-${range}.json`), `${JSON.stringify(dashboard, null, 2)}\n`, "utf8");
@@ -1140,7 +1178,7 @@ if (sungrow) {
   for (const [date, dayData] of sungrow.dayHistory) {
     const dashboard = mergeDashboard({
       previous: await readPublished(`dashboard-day-${date}`), now, warnings, forecast,
-      solar: { ...sungrow.metrics, chart: dayData.chart, energyChart: dayData.energyChart },
+      solar: { ...sungrow.metrics, chart: dayData.chart, energyChart: dayData.energyChart, batteryTemperatureChart: dayData.batteryTemperatureChart, batteryTemperatureC: dayData.batteryTemperatureChart?.at(-1)?.valueC },
       govee: govee && { devices: govee.devices, chart: govee.charts.days[date] ?? [] },
     });
     await writeFile(resolve(outputDir, `dashboard-day-${date}.json`), `${JSON.stringify(dashboard, null, 2)}\n`, "utf8");

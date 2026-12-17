@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 import { unzipSync } from "fflate";
 import { PERSONAL_SENSOR_SOURCE as SOURCE } from "./data-sources/personal-sensor-source.mjs";
 import { freshSensorClimate } from "../shared/climateInsights.mjs";
+import { addCalendarDays, startOfDay } from "../shared/timeZone.mjs";
+import { sungrowDayHistoryDays } from "./sungrow-power.mjs";
 import { getWeatherTwins } from "./weather-twins.mjs";
 import { collectTuyaThermostat } from "./tuya-thermostat.mjs";
 
@@ -85,6 +87,18 @@ export function mergePersonalSensorPoints(collections, now = new Date()) {
 
 async function readJson(path) {
   try { return JSON.parse(await readFile(path, "utf8")); } catch { return null; }
+}
+
+function mergeBatteryTemperatureChart(retained, incoming, now) {
+  const cutoff = now.getTime();
+  const start = addCalendarDays(startOfDay(now), 1 - sungrowDayHistoryDays()).getTime();
+  const byTime = new Map();
+  for (const series of [retained, incoming]) for (const point of Array.isArray(series) ? series : []) {
+    const time = Date.parse(point?.timestamp);
+    if (!Number.isFinite(point?.valueC) || !(time >= start && time <= cutoff)) continue;
+    byTime.set(time, { timestamp: new Date(time).toISOString(), valueC: point.valueC });
+  }
+  return [...byTime.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
 }
 
 async function request(fetchImpl, url, timeoutMs) {
@@ -190,12 +204,16 @@ export async function fetchPersonalSensor(now = new Date(), options = {}) {
   await Promise.all([mkdir(dirname(historyFile), { recursive: true }), mkdir(dirname(outputFile), { recursive: true })]);
   const thermostatArchive = thermostat?.archive ?? savedHistory?.thermostatArchive;
   const archived = thermostatArchive ? { ...result, thermostatArchive } : result;
+  // The protected day archive already stores these measurements. The browser
+  // gets a bounded view of the same readings, not an independent collection.
+  const batteryTemperatureChart = mergeBatteryTemperatureChart(savedPublication?.batteryTemperatureChart, await options.batteryTemperatureChart, now);
+  const publication = batteryTemperatureChart.length ? { ...result, batteryTemperatureChart } : result;
   await Promise.all([
     writeFile(historyFile, `${JSON.stringify(archived)}\n`),
-    writeFile(outputFile, `${JSON.stringify(result)}\n`),
+    writeFile(outputFile, `${JSON.stringify(publication)}\n`),
   ]);
   console.log(`Saját szenzor: ${fetched} beolvasott mérés, ${points.length} tárolt idősáv; ${result.status}.`);
-  return result;
+  return publication;
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {

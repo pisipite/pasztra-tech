@@ -187,6 +187,12 @@ export interface SolarData {
   gridPowerKw: number;
   chart: ChartPoint[];
   energyChart?: EnergyChartPoint[];
+  batteryTemperatureChart?: BatteryTemperaturePoint[];
+}
+
+export interface BatteryTemperaturePoint {
+  timestamp: string;
+  valueC: number;
 }
 
 export interface GoveeDevice {
