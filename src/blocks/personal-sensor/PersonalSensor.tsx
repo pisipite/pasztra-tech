@@ -6,7 +6,7 @@ import { connectedSampleGap, observationSegments } from "../../observationQualit
 import { dateParts, dateTimeFormatter } from "../../timeZone";
 import type { PeriodKey } from "../../types";
 import { usePeriodSelection } from "../../usePeriodSelection";
-import { batterySensorPoints, goveeSensorPoints, recentSensorTrend, sensorChartData, thermostatSensorPoints } from "./sensorData";
+import { batterySensorPoints, goveeSensorPoints, recentSensorTrend, sensorChartData, sensorMetricGroup, thermostatSensorPoints } from "./sensorData";
 import { PersonalSensorPlot } from "./PersonalSensorPlot";
 import { SensorClimateHighlights } from "./SensorClimateHighlights";
 import { lastDailyParticulate, PARTICULATE_LIMITS, PARTICULATE_SOURCES, pm10DailyLimit, pm10LimitForDay, WHO_PM25_DAILY_GUIDELINE } from "./particulateReference";
@@ -25,12 +25,7 @@ const METRICS: Metric<OutdoorSensorMetric>[] = [
 const THERMOSTAT_METRIC: Metric = { key: "indoorTemperature", label: "Nagyház hőmérséklet", unit: "°C", color: "var(--atlas-plum)", decimals: 1 };
 const GOVEE_TEMPERATURE: Metric = { key: "goveeTemperature", label: "Kisház hőmérséklet", unit: "°C", color: "var(--atlas-teal)", decimals: 1 };
 const GOVEE_HUMIDITY: Metric = { key: "goveeHumidity", label: "Kisház páratartalom", unit: "%", color: "var(--atlas-teal)", decimals: 1 };
-const BATTERY_TEMPERATURE: Metric = { key: "batteryTemperature", label: "Akkumulátor-hőmérséklet", unit: "°C", color: "var(--atlas-clay)", decimals: 1 };
-const metricGroup = (key: SensorMetric) => {
-  if (key === "pm25" || key === "pm10") return "particulate";
-  if (key === "indoorTemperature" || key === "goveeTemperature") return "temperature";
-  return key === "goveeHumidity" ? "humidity" : key;
-};
+const BATTERY_TEMPERATURE: Metric = { key: "batteryTemperature", label: "Akkumulátor-hőmérséklet", unit: "°C", color: "var(--atlas-ochre)", decimals: 1 };
 const EXPLANATIONS: Record<SensorMetric, string> = {
   pm25: "A legfeljebb 2,5 mikrométeres lebegő részecskék tömege egy köbméter levegőben. A szenzor tájékoztató mérést ad, nem hatósági minősítést.",
   pm10: "A legfeljebb 10 mikrométeres lebegő részecskék tömege egy köbméter levegőben. Ebbe a PM2,5 részecskék is beletartoznak, ezért a két értéket nem kell összeadni.",
@@ -40,7 +35,7 @@ const EXPLANATIONS: Record<SensorMetric, string> = {
   indoorTemperature: "A Smart Life termosztát által jelentett hőmérséklet. Ez a mért érték, nem a beállított célhőmérséklet; az oldal nem vezérli a termosztátot.",
   goveeTemperature: "A Govee mérő helyén mért levegő hőmérséklete. Az időpont azt mutatja, mikor kérdeztük le az értéket.",
   goveeHumidity: "A Govee mérő helyén mért relatív páratartalom. Az eredmény a kültéri BME280 méréstől független.",
-  batteryTemperature: "A Sungrow akkumulátor iSolarCloudban jelentett hőmérséklete, nem a helyiség levegőjéé. A napi ábra a mérési időpontokat használja; a hiányzó mérések helyén megszakad a vonal.",
+  batteryTemperature: "A Sungrow akkumulátor iSolarCloudban jelentett hőmérséklete, nem a helyiség levegőjéé. A napi görbe a mérési időpontokat használja, a részleteknél az időpont külön látszik.",
 };
 const PERIODS: Array<{ key: PeriodKey; label: string }> = [
   { key: "day", label: "Nap" }, { key: "week", label: "Hét" }, { key: "month", label: "Hónap" },
@@ -58,8 +53,8 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
   const { period, anchor, customStart, customEnd } = selection;
   const [selected, setSelected] = useState<SensorMetric>("pm25");
   const [openInfo, setOpenInfo] = useState<SensorMetric | null>(null);
-  const group = metricGroup(selected);
-  const isBatteryView = group === "batteryTemperature";
+  const group = sensorMetricGroup(selected);
+  const isTemperatureView = group === "temperature";
 
   const chart = useMemo(() => sensorChartData(data?.points ?? [], period, anchor, customStart, customEnd, clock), [data, period, anchor, customStart, customEnd, clock]);
   const thermostat = data?.thermostat;
@@ -74,8 +69,8 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
   const goveeChart = useMemo(() => sensorChartData(goveePoints, period, anchor, customStart, customEnd, clock), [goveePoints, period, anchor, customStart, customEnd, clock]);
   const batteryReadings = data?.batteryTemperatureChart;
   const batteryPoints = useMemo(() => batterySensorPoints(Array.isArray(batteryReadings) ? batteryReadings : [], clock), [batteryReadings, clock]);
-  const batteryChart = useMemo(() => sensorChartData(isBatteryView ? batteryPoints : [], period, anchor, customStart, customEnd, clock),
-    [isBatteryView, batteryPoints, period, anchor, customStart, customEnd, clock]);
+  const batteryChart = useMemo(() => sensorChartData(isTemperatureView ? batteryPoints : [], period, anchor, customStart, customEnd, clock),
+    [isTemperatureView, batteryPoints, period, anchor, customStart, customEnd, clock]);
   const lastBatteryPoint = batteryPoints.at(-1);
   const batteryLatest = lastBatteryPoint?.batteryTemperature === undefined ? undefined
     : { timestamp: lastBatteryPoint.timestamp, value: lastBatteryPoint.batteryTemperature };
@@ -96,7 +91,7 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
     return [metric];
   });
   const metricColumns = metricCards.length <= 6 ? metricCards.length : Math.ceil(metricCards.length / 2);
-  const visible = metricCards.filter(({ key }) => metricGroup(key) === group);
+  const visible = metricCards.filter(({ key }) => sensorMetricGroup(key) === group);
   const chartByMetric: Partial<Record<SensorMetric, typeof chart>> = {
     indoorTemperature: indoorChart, goveeTemperature: goveeChart, goveeHumidity: goveeChart, batteryTemperature: batteryChart,
   };
@@ -169,11 +164,11 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
       })}
     </div>
     <div className="personal-sensor__chart-head">
-      <h3>{isBatteryView ? BATTERY_TEMPERATURE.label : isParticulate ? "Szálló por" : group === "temperature" ? "Hőmérséklet" : group === "humidity" ? "Páratartalom" : "Légnyomás"} alakulása</h3>
+      <h3>{isParticulate ? "Szálló por" : isTemperatureView ? "Hőmérséklet" : group === "humidity" ? "Páratartalom" : "Légnyomás"} alakulása</h3>
       <div className="personal-sensor__legend">{visible.map((metric) => <span key={metric.key}><i style={{ backgroundColor: metric.color }} />{metric.label}</span>)}</div>
     </div>
     <PersonalSensorPlot key={`${group}:${period}:${chart.start}:${chart.end}`} period={period} anchor={anchor}
-      bounds={chart} resolution={chart.resolution} group={isBatteryView ? "temperature" : group} visible={visible} series={series} hasBridgedGaps={hasBridgedGaps} />
+      bounds={chart} resolution={chart.resolution} group={group} visible={visible} series={series} hasBridgedGaps={hasBridgedGaps} />
     {isParticulate && <section className="personal-sensor__reference" aria-label="Szálló por napi átlagai és viszonyítási értékei">
       <div className="personal-sensor__reference-summary">
         {particulateRows.map((row) => <Fragment key={row.label}>

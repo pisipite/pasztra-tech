@@ -5,6 +5,15 @@ import type { BatteryTemperaturePoint, PeriodKey } from "../../types";
 import type { GoveeReading, PersonalSensorData, SensorChartPoint, SensorMetric, SensorPoint, ThermostatReading } from "./types";
 
 const SENSOR_METRICS: SensorMetric[] = ["pm25", "pm10", "temperature", "humidity", "pressure", "indoorTemperature", "goveeTemperature", "goveeHumidity", "batteryTemperature"];
+const TEMPERATURE_METRICS = ["temperature", "indoorTemperature", "goveeTemperature", "batteryTemperature"] as const;
+const sampleSlotMs = 10 * 60_000;
+const sampleSlotStart = (time: number) => Math.floor(time / sampleSlotMs) * sampleSlotMs;
+
+export function sensorMetricGroup(key: SensorMetric) {
+  if (key === "pm25" || key === "pm10") return "particulate";
+  if (key === "indoorTemperature" || key === "goveeTemperature" || key === "batteryTemperature") return "temperature";
+  return key === "goveeHumidity" ? "humidity" : key;
+}
 
 export function currentTemperatures(data: PersonalSensorData | null, now: number) {
   const temperature = (sample: ThermostatReading | undefined, maxAgeMinutes: number, stale = false) => {
@@ -25,11 +34,10 @@ export function currentTemperatures(data: PersonalSensorData | null, now: number
 
 function readingsInChartSlots<T extends { timestamp: string }>(points: T[], now: number, values: (point: T) => Omit<SensorPoint, "timestamp"> | null): SensorPoint[] {
   const slots = new Map<number, { time: number; point: SensorPoint }>();
-  const slotMs = 10 * 60_000;
   for (const point of points) {
     const time = Date.parse(point.timestamp);
     if (!Number.isFinite(time) || time > now) continue;
-    const slot = Math.floor(time / slotMs) * slotMs;
+    const slot = sampleSlotStart(time);
     if (time < (slots.get(slot)?.time ?? -Infinity)) continue;
     const reading = values(point);
     if (reading) slots.set(slot, { time, point: { timestamp: new Date(slot).toISOString(), ...reading } });
@@ -70,6 +78,27 @@ export function sensorChartReadout(series: { key: SensorMetric; data: SensorChar
     byTime.set(point.timestamp, slot);
   }
   return [...byTime.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+}
+
+type TimedSensorPoint = { point: SensorChartPoint; time: number };
+
+/** Compare real observations in the same slot without snapping the battery line
+ * to the outdoor sampling grid. A directly selected measurement takes priority. */
+export function temperatureSlotReadout(active: TimedSensorPoint, readings: TimedSensorPoint[]): SensorChartPoint {
+  const start = sampleSlotStart(active.time);
+  const result = { ...active.point, timestamp: new Date(start).toISOString() };
+  let batteryTimestamp = result.batteryTemperature === undefined ? undefined : active.point.timestamp;
+  for (let index = readings.length - 1; index >= 0; index--) {
+    const { point, time } = readings[index];
+    if (time < start) break;
+    if (time >= start + sampleSlotMs) continue;
+    for (const key of TEMPERATURE_METRICS) if (result[key] === undefined && point[key] !== undefined) {
+      result[key] = point[key];
+      if (key === "batteryTemperature") batteryTimestamp = point.timestamp;
+    }
+  }
+  if (batteryTimestamp) result.observedAt = { ...result.observedAt, batteryTemperature: batteryTimestamp };
+  return result;
 }
 
 // The arrow represents the net change between two real measurements, not a

@@ -4,7 +4,7 @@ import { formatNumber } from "../../formatUtils";
 import type { observationSegments } from "../../observationQuality";
 import { dateKey, dateTimeFormatter, dayTicks } from "../../timeZone";
 import type { PeriodKey } from "../../types";
-import { sensorChartReadout, type SensorChart } from "./sensorData";
+import { sensorChartReadout, temperatureSlotReadout, type SensorChart } from "./sensorData";
 import { closestSensorPoint, finishSensorGesture, moveSensorGesture, panSensorPlot, sensorValueAxis, startSensorGesture, timeAt, zoomSensorPlot, type PlotWindow, type SensorPlotGroup } from "./sensorPlot";
 import type { SensorChartPoint, SensorMetric } from "./types";
 
@@ -35,18 +35,20 @@ const measuredTime = dateTimeFormatter({ month: "short", day: "numeric", hour: "
 export function SensorReadoutFields({ point, period, resolution, visible }: Pick<Props, "period" | "resolution" | "visible"> & { point: SensorChartPoint }) {
   const date = new Date(point.timestamp);
   const daily = resolution === "day";
-  const exactBatteryReading = resolution === "sample" && visible[0]?.key === "batteryTemperature";
   return <dl className="personal-sensor__readout-fields">
     <div className="personal-sensor__readout-field">
-      <dt>{daily ? "Dátum" : exactBatteryReading ? "Mérés időpontja" : "Idősáv kezdete"}</dt>
+      <dt>{daily ? "Dátum" : "Idősáv kezdete"}</dt>
       <dd><time className="personal-sensor__readout-value" dateTime={point.timestamp}>{(daily ? fullDate : measuredTime).format(date)}</time></dd>
     </div>
     {visible.map(({ key, label, unit }) => {
       const value = point[key], range = point.ranges?.[key];
+      const showMeasurementTime = key === "batteryTemperature" && resolution === "sample";
+      const measuredAt = showMeasurementTime ? point.observedAt?.[key] : undefined;
       return <div className="personal-sensor__readout-field" key={key}>
         <dt>{label}{resolution !== "sample" && " · átlag"}</dt>
         <dd>
           <strong className="personal-sensor__readout-value">{value === undefined ? "Nincs mérés" : `${formatNumber(value, 1)} ${unit}`}</strong>
+          {showMeasurementTime && <small className="personal-sensor__readout-measured">{measuredAt && <>Mérés: <time dateTime={measuredAt}>{timeLabel.format(new Date(measuredAt))}</time></>}</small>}
           {period === "month" && <div className="personal-sensor__readout-range">{range && <>
             <span>min. {formatNumber(range.min, 1)} {unit}</span>
             <span>max. {formatNumber(range.max, 1)} {unit}</span>
@@ -91,6 +93,7 @@ export function PersonalSensorPlot({ period, anchor, bounds, resolution, group, 
   const x = (time: number) => left + (time - view.start) / span * plotWidth;
   const y = (value: number) => bottom - (value - axis.minimum) / (axis.maximum - axis.minimum) * (bottom - top);
   const active = shown.find(({ time }) => time === hovered) ?? shown.find(({ time }) => time === pinned);
+  const readoutPoint = active && group === "temperature" && resolution === "sample" ? temperatureSlotReadout(active, shown) : active?.point;
   const zoomFocus = active ?? closestSensorPoint(shown, timeAt(view, .5));
   const anchorRatio = zoomFocus ? (zoomFocus.time - view.start) / span : .5;
   const zoomIn = zoomSensorPlot(bounds, view, 2, anchorRatio);
@@ -222,7 +225,7 @@ export function PersonalSensorPlot({ period, anchor, bounds, resolution, group, 
     </svg>
     <div className={`personal-sensor__readout${showReadout ? " is-visible" : ""}`}>
       <div aria-live={hovered === null ? "polite" : "off"}>
-        {active ? <SensorReadoutFields point={active.point} period={period} resolution={resolution} visible={visible} />
+        {readoutPoint ? <SensorReadoutFields point={readoutPoint} period={period} resolution={resolution} visible={visible} />
           : shown.length === 0 && <span>A nagyított időszakban nincs mért adat.</span>}
       </div>
       {pinned !== null && <button type="button" className="personal-sensor__unpin" aria-label="Kiválasztott mérés törlése" title="Kijelölés törlése" onClick={() => { setHovered(null); setPinned(null); }}>×</button>}

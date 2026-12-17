@@ -68,6 +68,7 @@
 .personal-sensor__readout-field dt { font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
 .personal-sensor__readout-field dd { margin: 2px 0 0; }
 .personal-sensor__readout-value { display: block; color: var(--atlas-ink); font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.35; white-space: nowrap; }
+.personal-sensor__readout-measured { display: block; min-height: 1.35em; margin-top: 2px; font-size: 11px; font-variant-numeric: tabular-nums; line-height: 1.35; }
 .personal-sensor__readout-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 4px; min-height: 1.35em; margin-top: 2px; font-size: 11px; font-variant-numeric: tabular-nums; line-height: 1.35; }
 .personal-sensor__readout-range > span { white-space: nowrap; }
 @media (max-width: 900px) {
