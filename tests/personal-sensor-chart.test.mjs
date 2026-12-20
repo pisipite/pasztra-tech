@@ -27,6 +27,7 @@ const { currentTemperatures, sensorChartData, recentSensorTrend, thermostatSenso
 const plotHelpers = await moduleUrl("../src/blocks/personal-sensor/sensorPlot.ts", {});
 const { closestSensorPoint, finishSensorGesture, moveSensorGesture, panSensorPlot, sensorValueAxis, startSensorGesture, timeAt, zoomSensorPlot } = await import(plotHelpers);
 const jsxModules = { "react": import.meta.resolve("react"), "react/jsx-runtime": import.meta.resolve("react/jsx-runtime") };
+const { SensorGroupPicker } = await import(await moduleUrl("../src/blocks/personal-sensor/SensorGroupPicker.tsx", jsxModules));
 const { PersonalSensorPlot, SensorReadoutFields } = await import(await moduleUrl("../src/blocks/personal-sensor/PersonalSensorPlot.tsx", {
   ...jsxModules,
   "../../components/AtlasPlot": await moduleUrl("../src/components/AtlasPlot.tsx", jsxModules),
@@ -349,6 +350,35 @@ test("the readout keeps a separate cell for each series, even when a value is mi
   const monthly = renderToStaticMarkup(createElement(SensorReadoutFields, { point, visible, period: "month", resolution: "day" }));
   assert.match(monthly, /min\. -2,5 °C<\/span><span>max\. 12,4 °C/);
   assert.match(monthly, /Nincs mérés<\/strong><div class="personal-sensor__readout-range"><\/div>/);
+});
+
+test("the sensor picker has five named options, each selecting a single group of compatible measurements", () => {
+  const groups = {
+    particulate: ["pm25", "pm10"],
+    temperature: ["temperature", "indoorTemperature", "goveeTemperature", "batteryTemperature"],
+    humidity: ["humidity", "goveeHumidity"],
+    absoluteHumidity: ["absoluteHumidity", "goveeAbsoluteHumidity"],
+    pressure: ["pressure"],
+  };
+  for (const [group, metrics] of Object.entries(groups)) {
+    assert.ok(metrics.every((key) => sensorMetricGroup(key) === group));
+    const html = renderToStaticMarkup(createElement(SensorGroupPicker, { group, onSelect: () => {} }));
+    const options = html.match(/<input[^>]+>/g);
+    assert.equal(options.length, 5);
+    assert.ok(options.every((input) => input.includes('type="radio"') && input.includes('aria-label=')));
+    assert.equal(options.filter((input) => input.includes("checked")).length, 1);
+    assert.ok(options.find((input) => input.includes("checked")).includes(`value="${group}"`));
+  }
+});
+
+test("turning off the last curve is different from having no measurements", () => {
+  const chart = sensorChartData([], "day", anchor, "", "", now);
+  const render = (visible) => renderToStaticMarkup(createElement(PersonalSensorPlot, {
+    period: "day", anchor, bounds: chart, resolution: chart.resolution, group: "pressure",
+    hasBridgedGaps: false, visible, series: [],
+  }));
+  assert.match(render([]), /Minden görbe ki van kapcsolva/);
+  assert.match(render([{ key: "pressure", label: "Légnyomás", unit: "hPa" }]), /nincs mért adat/);
 });
 
 test("the idle chart shows zoom controls and reference labels without a measurement banner", () => {

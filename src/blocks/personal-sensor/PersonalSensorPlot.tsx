@@ -168,7 +168,9 @@ export function PersonalSensorPlot({ period, anchor, bounds, resolution, group, 
   const smallDots = group === "temperature" || group === "humidity" || group === "absoluteHumidity";
   const showReadout = Boolean(active) || pinned !== null || shown.length === 0;
 
-  if (!hasMeasurements) return <div className="personal-sensor__empty atlas-chart">Erre az időszakra nincs mért adat.</div>;
+  if (!hasMeasurements) return <div className="personal-sensor__empty atlas-chart" role="status">
+    {visible.length ? "Erre az időszakra nincs mért adat." : "Minden görbe ki van kapcsolva. Válassz egy csempét a grafikon alatt."}
+  </div>;
   return <div ref={chartRef} className={`personal-sensor__chart atlas-chart${viewport ? " is-zoomed" : ""}`}>
     <div className="personal-sensor__zoom" role="group" aria-label="Diagram nagyítása és mozgatása">
       <button type="button" aria-label="Kicsinyítés" title="Kicsinyítés" disabled={!viewport} onClick={() => changeView(zoomOut)}>−</button>

@@ -8,6 +8,8 @@ import type { PeriodKey } from "../../types";
 import { usePeriodSelection } from "../../usePeriodSelection";
 import { batterySensorPoints, goveeSensorPoints, recentSensorTrend, sensorChartData, sensorMetricGroup, thermostatSensorPoints } from "./sensorData";
 import { PersonalSensorPlot } from "./PersonalSensorPlot";
+import { SensorGroupPicker } from "./SensorGroupPicker";
+import type { SensorPlotGroup } from "./sensorPlot";
 import { SensorClimateHighlights } from "./SensorClimateHighlights";
 import { absoluteHumidityPoints, currentHumidity } from "./humidity";
 import { lastDailyParticulate, PARTICULATE_LIMITS, PARTICULATE_SOURCES, pm10DailyLimit, pm10LimitForDay, WHO_PM25_DAILY_GUIDELINE } from "./particulateReference";
@@ -15,22 +17,22 @@ import type { OutdoorSensorMetric, SensorMetric } from "./types";
 import type { PersonalSensorFeed } from "./usePersonalSensor";
 import "./personalSensor.css";
 
-type Metric<Key extends SensorMetric = SensorMetric> = { key: Key; label: string; unit: string; color: string; decimals: number };
+type Metric<Key extends SensorMetric = SensorMetric> = { key: Key; label: string; shortLabel?: string; unit: string; color: string; decimals: number };
 const METRICS: Metric<OutdoorSensorMetric>[] = [
   { key: "pm25", label: "PM2,5", unit: "µg/m³", color: "var(--personal-pm25)", decimals: 1 },
   { key: "pm10", label: "PM10", unit: "µg/m³", color: "var(--personal-pm10)", decimals: 1 },
-  { key: "temperature", label: "Hőmérséklet", unit: "°C", color: "var(--personal-pm25)", decimals: 1 },
-  { key: "humidity", label: "Páratartalom", unit: "%", color: "var(--personal-humidity)", decimals: 1 },
+  { key: "temperature", label: "Kinti hőmérséklet", shortLabel: "Kint", unit: "°C", color: "var(--personal-pm25)", decimals: 1 },
+  { key: "humidity", label: "Kinti páratartalom", shortLabel: "Kint", unit: "%", color: "var(--personal-humidity)", decimals: 1 },
   { key: "pressure", label: "Légnyomás", unit: "hPa", color: "var(--personal-pressure)", decimals: 1 },
 ];
-const THERMOSTAT_METRIC: Metric = { key: "indoorTemperature", label: "Nagyház hőmérséklet", unit: "°C", color: "var(--atlas-plum)", decimals: 1 };
-const GOVEE_TEMPERATURE: Metric = { key: "goveeTemperature", label: "Kisház hőmérséklet", unit: "°C", color: "var(--atlas-teal)", decimals: 1 };
-const GOVEE_HUMIDITY: Metric = { key: "goveeHumidity", label: "Kisház páratartalom", unit: "%", color: "var(--atlas-teal)", decimals: 1 };
+const THERMOSTAT_METRIC: Metric = { key: "indoorTemperature", label: "Nagyház hőmérséklet", shortLabel: "Nagyház", unit: "°C", color: "var(--atlas-plum)", decimals: 1 };
+const GOVEE_TEMPERATURE: Metric = { key: "goveeTemperature", label: "Kisház hőmérséklet", shortLabel: "Kisház", unit: "°C", color: "var(--atlas-teal)", decimals: 1 };
+const GOVEE_HUMIDITY: Metric = { key: "goveeHumidity", label: "Kisház páratartalom", shortLabel: "Kisház", unit: "%", color: "var(--atlas-teal)", decimals: 1 };
 const ABSOLUTE_HUMIDITY: Metric[] = [
-  { key: "absoluteHumidity", label: "Kinti abszolút páratartalom", unit: "g/m³", color: "var(--atlas-slate)", decimals: 1 },
-  { key: "goveeAbsoluteHumidity", label: "Kisház abszolút páratartalom", unit: "g/m³", color: "var(--atlas-clay)", decimals: 1 },
+  { key: "absoluteHumidity", label: "Kinti abszolút páratartalom", shortLabel: "Kint", unit: "g/m³", color: "var(--atlas-slate)", decimals: 1 },
+  { key: "goveeAbsoluteHumidity", label: "Kisház abszolút páratartalom", shortLabel: "Kisház", unit: "g/m³", color: "var(--atlas-clay)", decimals: 1 },
 ];
-const BATTERY_TEMPERATURE: Metric = { key: "batteryTemperature", label: "Akkumulátor-hőmérséklet", unit: "°C", color: "var(--atlas-ochre)", decimals: 1 };
+const BATTERY_TEMPERATURE: Metric = { key: "batteryTemperature", label: "Akkumulátor-hőmérséklet", shortLabel: "Akku", unit: "°C", color: "var(--atlas-ochre)", decimals: 1 };
 const EXPLANATIONS: Record<SensorMetric, string> = {
   pm25: "A legfeljebb 2,5 mikrométeres lebegő részecskék tömege egy köbméter levegőben. A szenzor tájékoztató mérést ad, nem hatósági minősítést.",
   pm10: "A legfeljebb 10 mikrométeres lebegő részecskék tömege egy köbméter levegőben. Ebbe a PM2,5 részecskék is beletartoznak, ezért a két értéket nem kell összeadni.",
@@ -62,9 +64,13 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
   const { data, clock, busy, message, refreshLocal } = sensor;
   const selection = usePeriodSelection();
   const { period, anchor, customStart, customEnd } = selection;
-  const [selected, setSelected] = useState<SensorMetric>("pm25");
+  const [group, setGroup] = useState<SensorPlotGroup>("particulate");
+  const [hidden, setHidden] = useState<SensorMetric[]>([]);
   const [openInfo, setOpenInfo] = useState<SensorMetric | null>(null);
-  const group = sensorMetricGroup(selected);
+  function toggleMetric(key: SensorMetric) {
+    setOpenInfo(null);
+    setHidden((keys) => keys.includes(key) ? keys.filter((item) => item !== key) : [...keys, key]);
+  }
   const isTemperatureView = group === "temperature";
   const isAbsolute = group === "absoluteHumidity";
   const { readings, ventilation } = currentHumidity(data, clock);
@@ -98,18 +104,11 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
     recentSensorTrend(data?.points ?? [], metric.key, data?.latest?.[metric.key], clock),
   ])) as Record<OutdoorSensorMetric, ReturnType<typeof recentSensorTrend>>, [data, clock]);
   const isParticulate = group === "particulate";
-  const metricCards = METRICS.flatMap<Metric>((metric) => {
-    if (metric.key === "temperature") return [
-      thermostat || govee ? { ...metric, label: "Kinti hőmérséklet" } : metric,
-      ...(thermostat ? [THERMOSTAT_METRIC] : []), ...(govee ? [GOVEE_TEMPERATURE] : []), BATTERY_TEMPERATURE,
-    ];
-    if (metric.key === "humidity") return [
-      { ...metric, label: "Kinti páratartalom" }, ...(govee ? [GOVEE_HUMIDITY] : []), ...ABSOLUTE_HUMIDITY,
-    ];
-    return [metric];
-  });
-  const metricColumns = metricCards.length <= 6 ? metricCards.length : Math.ceil(metricCards.length / 2);
-  const visible = metricCards.filter(({ key }) => sensorMetricGroup(key) === group);
+  const metricCards = [
+    ...METRICS, ...(thermostat ? [THERMOSTAT_METRIC] : []),
+    ...(govee ? [GOVEE_TEMPERATURE, GOVEE_HUMIDITY] : []), BATTERY_TEMPERATURE, ...ABSOLUTE_HUMIDITY,
+  ].filter(({ key }) => sensorMetricGroup(key) === group);
+  const visible = metricCards.filter(({ key }) => !hidden.includes(key));
   const chartByMetric: Partial<Record<SensorMetric, typeof chart>> = {
     indoorTemperature: indoorChart, goveeTemperature: goveeChart, goveeHumidity: goveeChart,
     goveeAbsoluteHumidity: goveeChart, batteryTemperature: batteryChart,
@@ -148,12 +147,12 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
     </div>
     <div className="personal-sensor__chart-head">
       <h3>{CHART_TITLES[group]} alakulása</h3>
-      <div className="personal-sensor__legend">{visible.map((metric) => <span key={metric.key}><i style={{ backgroundColor: metric.color }} />{metric.label}</span>)}</div>
+      <SensorGroupPicker group={group} onSelect={(next) => { setGroup(next); setOpenInfo(null); }} />
     </div>
     <PersonalSensorPlot key={`${group}:${period}:${chart.start}:${chart.end}`} period={period} anchor={anchor}
       bounds={chart} resolution={chart.resolution} group={group} visible={visible} series={series} hasBridgedGaps={hasBridgedGaps} />
-    <div className="personal-sensor__metrics" style={{ "--personal-metric-columns": metricColumns } as CSSProperties} aria-label="Mért és számított értékek">
-      {metricCards.map((metric, index) => {
+    <div className="personal-sensor__metrics" role="group" aria-label="Adatsorok be- és kikapcsolása">
+      {metricCards.map((metric) => {
         const { key } = metric;
         const isBattery = key === "batteryTemperature";
         const isIndoor = key === "indoorTemperature";
@@ -170,7 +169,7 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
         const timeLabel = old ? "Korábbi" : isGovee ? "Lekérdezve" : isIndoor ? "Jelentve" : derived ? "Számított" : "Mérés";
         const missing = isBattery ? "Nincs iSolarCloud-mérés" : isGovee ? "Nincs Govee-adat"
           : isIndoor ? "Nincs termosztátjelentés" : derived ? "Nincs mérési pár" : "Nincs mérés";
-        const isSelected = visible.some(({ key }) => key === metric.key);
+        const isSelected = !hidden.includes(key);
         const trend = derived || isGovee ? null : isIndoor ? indoorTrend : isBattery ? batteryTrend : trends[key];
         const rounded = trend ? Number(trend.delta.toFixed(1)) : 0;
         const trendUnit = metric.key === "humidity" ? "százalékpont" : metric.unit;
@@ -181,10 +180,17 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
           : rounded === 0 ? "Az utóbbi körülbelül egy órában közel változatlan."
             : `${rounded > 0 ? "Emelkedett" : "Csökkent"} ${formatNumber(Math.abs(rounded), 1)} ${trendUnit} értékkel körülbelül egy óra alatt.`;
         const infoId = `sensor-info-${metric.key}`;
-        const rowEnd = (index + 1) % metricColumns === 0;
-        return <div key={metric.key} className={`personal-sensor__metric${isSelected ? " is-selected" : ""}${openInfo === metric.key ? " is-info-open" : ""}${rowEnd ? " is-row-end" : ""}`} onKeyDown={(event) => { if (event.key === "Escape") setOpenInfo(null); }}>
-          <button type="button" className="personal-sensor__metric-select" aria-pressed={isSelected} onClick={() => { setSelected(metric.key); setOpenInfo(null); }}>
-            <span><i style={{ backgroundColor: metric.color }} />{metric.label}</span>
+        return <div key={key} className={`personal-sensor__metric${isSelected ? " is-selected" : ""}${openInfo === key ? " is-info-open" : ""}`}
+          style={{ "--series-color": metric.color } as CSSProperties} onKeyDown={(event) => { if (event.key === "Escape") setOpenInfo(null); }}>
+          <button type="button" className="personal-sensor__metric-select" aria-pressed={isSelected}
+            title={isSelected ? "Elrejtés a grafikonon" : "Megjelenítés a grafikonon"} onClick={() => toggleMetric(key)}>
+            <span>
+              <i aria-hidden="true" />
+              {metric.shortLabel ? <>
+                <span className="personal-sensor__long-label">{metric.label}</span>
+                <span className="personal-sensor__short-label" aria-hidden="true">{metric.shortLabel}</span>
+              </> : metric.label}
+            </span>
             <strong>{valid ? formatNumber(latest.value, metric.decimals) : "—"}<small>{metric.unit}</small></strong>
             <small>{valid ? `${timeLabel} · ${measuredTime.format(new Date(timestamp))}` : missing}</small>
             {!derived && !isGovee && (!isBattery || trend) && <small className={`personal-sensor__trend${trend ? "" : " is-unavailable"}`} aria-label={trendLabel} title={trend ? `Összehasonlított mérések: ${safeTime(trend.from)} – ${safeTime(trend.to)} (bolgár idő).` : undefined}>{trendText}</small>}

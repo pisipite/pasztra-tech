@@ -1,5 +1,7 @@
 # Saját szenzor
 
+- A `SensorGroupPicker.tsx` az öt adattípus közül választ, a `sensorMetricGroup` rendeli hozzájuk az adatsorokat. A grafikon alatti csempék egyenként kapcsolják a görbéket. Az elrejtett adatsorok kimaradnak a skálázásból és a részletekből is; a választás a nézet és az időszak váltásakor megmarad az oldal újratöltéséig.
+
 - A készülék azonosítója és az archívum beállításai: `scripts/data-sources/personal-sensor-source.mjs`.
 - A gyűjtő: `scripts/personal-sensor.mjs`; a Madavi nyilvános, chipazonosító szerinti CSV- és havi ZIP-fájljait olvassa. A Sensor.Community térképes API-azonosítója ettől eltérhet.
 - A helyi Vite szerver induláskor és ötpercenként gyűjt; a blokk frissítésgombja külön is elindíthatja. A teljes adatfrissítő folyamat szintén meghívja a gyűjtőt.
