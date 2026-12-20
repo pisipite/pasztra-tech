@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { decodeRilaSnapshot } from "../../../shared/rila.mjs";
 import { BackToTop } from "../../components/BackToTop";
 import { DATA_FILES } from "../../config/dataFiles";
@@ -10,8 +10,10 @@ import { usePeriodSelection } from "../../usePeriodSelection";
 import { dateTimeFormatter } from "../../timeZone";
 import type { PeriodKey } from "../../types";
 import { PersonalSensorPlot } from "../personal-sensor/PersonalSensorPlot";
+import { SensorGroupPicker } from "../personal-sensor/SensorGroupPicker";
+import { useSensorFilters } from "../personal-sensor/useSensorFilters";
 import { sensorPeriodBounds } from "../personal-sensor/sensorData";
-import { freshness, METRICS, summarizeRegion, townTrend, type Town } from "./airQualityData";
+import { freshness, METRICS, summarizeRegion, townTrend, type Metric, type Town } from "./airQualityData";
 import { RilaMap } from "./RilaMap";
 import type { AirMetric, AirQualityData } from "./types";
 import "./airQuality.css";
@@ -23,7 +25,7 @@ const periods: { key: PeriodKey; label: string }[] = [
 const time = dateTimeFormatter({ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const dateLabel = (value: number | null) => value != null && Number.isFinite(value) ? time.format(value) : "—";
 
-function RegionTable({ towns, onSelect }: { towns: Town[]; onSelect: (id: string, key: AirMetric) => void }) {
+function RegionTable({ towns, onSelect }: { towns: Town[]; onSelect: (id: string, metric: Metric) => void }) {
   return <details className="air-quality__table-details">
     <summary>Települések összehasonlítása · {towns.length}</summary>
     <div className="air-quality__table-scroll">
@@ -32,10 +34,11 @@ function RegionTable({ towns, onSelect }: { towns: Town[]; onSelect: (id: string
           <th key={key} scope="col">{label} <small>{unit}</small></th>)}</tr></thead>
         <tbody>{towns.map((town) => <tr key={town.id}>
           <th scope="row">{town.name}</th>
-          {METRICS.map(({ key, label, unit }) => {
+          {METRICS.map((metric) => {
+            const { key, label, unit } = metric;
             const { value } = town.metrics[key];
             return <td key={key}>{value === null ? "—" :
-              <button type="button" onClick={() => onSelect(town.id, key)}
+              <button type="button" onClick={() => onSelect(town.id, metric)}
                 aria-label={`${town.name}, ${label}: ${formatNumber(value, 1)} ${unit}`}>{formatNumber(value, 1)}</button>}</td>;
           })}
         </tr>)}</tbody>
@@ -47,7 +50,8 @@ function RegionTable({ towns, onSelect }: { towns: Town[]; onSelect: (id: string
 export function AirQuality({ endpoint, enabled, refreshSeconds }: { endpoint: string; enabled: boolean; refreshSeconds: number }) {
   const selection = usePeriodSelection();
   const { period, anchor, customStart, customEnd } = selection;
-  const [metricKey, setMetricKey] = useState<AirMetric>("pm25");
+  const { group, setGroup, hidden, toggleMetric, showMetric } = useSensorFilters();
+  const [preferredMapKey, setPreferredMapKey] = useState<AirMetric>("pm25");
   const available = import.meta.env.DEV || (enabled && Boolean(endpoint));
   const [data, setData] = useState<AirQualityData | null>(null);
   const [error, setError] = useState("");
@@ -89,14 +93,28 @@ export function AirQuality({ endpoint, enabled, refreshSeconds }: { endpoint: st
   const { towns, sites, freshSites } = useMemo(() =>
     summarizeRegion(snapshot?.stations ?? [], start, invalidRange ? start : end, clock),
     [snapshot, start, end, invalidRange, clock]);
-  const selected = towns.find((town) => town.id === selectedTown)
-    ?? towns.find((town) => town.metrics[metricKey].count > 0) ?? towns[0];
-  const metric = METRICS.find(({ key }) => key === metricKey)!;
-  const summary = selected?.metrics[metricKey];
-  const trend = useMemo(() => townTrend(selected, metricKey, start, end, clock, snapshot?.samplingIntervalMinutes),
-    [selected, metricKey, start, end, clock, snapshot]);
-  const segments = observationSegments(trend.points, (point) => point[metricKey], trend.gap);
-  const unit = metric.unit;
+  const selected = towns.find((town) => town.id === selectedTown) ?? towns[0];
+  const interval = snapshot?.samplingIntervalMinutes;
+  const cards = useMemo(() => METRICS.filter((metric) => metric.group === group).map((metric) => {
+    const trend = townTrend(selected, metric.key, start, end, clock, interval);
+    const segments = observationSegments(trend.points, (point) => point[metric.key], trend.gap);
+    return { metric, trend, segments };
+  }), [selected, group, start, end, clock, interval]);
+  const active = cards.filter(({ metric }) => !hidden.includes(metric.key));
+  const visible = active.map(({ metric }) => metric);
+  const mapMetric = visible.find(({ key }) => key === preferredMapKey) ?? visible[0];
+  const series = active.map(({ metric, trend, segments }) => ({
+    key: metric.key, color: metric.color, data: trend.points, segments, bridgeGaps: true,
+  }));
+  const hasBridgedGaps = series.some(({ segments }) => segments.length > 1);
+  const resolution = cards[0].trend.resolution;
+  const groupTitle = group === "particulate" ? "Szálló por" : cards[0].metric.label;
+  function selectMeasurement(id: string, metric: Metric) {
+    setSelectedTown(id);
+    setGroup(metric.group);
+    showMetric(metric.key);
+    if (metric.group === "particulate") setPreferredMapKey(metric.key);
+  }
   const problem = !available ? "A környék mérései élő adatkapcsolattal érhetők el."
     : loading ? "Mérések betöltése…" : error || (!sites ? "Nincs elérhető mérés a környékről."
       : !freshSites ? "Egy órán belül nem érkezett mérés. Az utolsó mentés látható."
@@ -130,52 +148,62 @@ export function AirQuality({ endpoint, enabled, refreshSeconds }: { endpoint: st
       <div className="air-quality__status" role="status">
         {invalidRange ? "Adj meg érvényes kezdő- és zárónapot." : problem}
       </div>
-      {selected && summary && <>
+      <div className="personal-sensor__chart-head">
+        <h3>{groupTitle} · {cards[0].metric.unit}</h3>
+        <SensorGroupPicker group={group} onSelect={setGroup} label="Rila és környéke · mérési adat típusa" />
+      </div>
+      {selected && <>
         <div className="air-quality__layout">
-          <RilaMap towns={towns} metric={metric} selectedId={selected.id} onSelect={setSelectedTown} />
+          <RilaMap towns={towns} metric={mapMetric} visible={visible} onMetric={setPreferredMapKey}
+            selectedId={selected.id} onSelect={setSelectedTown} />
           <div className="air-quality__detail">
             <div className="air-quality__heading">
-              <h3>{metric.label}</h3>
+              <h3>{resolution === "hour" ? "Óránkénti" : "Napi"} átlag</h3>
               <select aria-label="Település környéke" value={selected.id} onChange={(event) => setSelectedTown(event.target.value)}>
                 {towns.map((town) => <option key={town.id} value={town.id}>{town.name}</option>)}
               </select>
             </div>
             <div className="air-quality__trend">
-              <PersonalSensorPlot key={`${selected.id}:${metricKey}:${period}:${start}:${end}`}
-                period={period} anchor={anchor} bounds={{ start, end }} resolution={trend.resolution}
-                group={metric.group} visible={[metric]} hasBridgedGaps={segments.length > 1}
-                series={[{ key: metricKey, color: metric.color, data: trend.points, segments, bridgeGaps: true }]} />
+              <PersonalSensorPlot key={`${selected.id}:${group}:${period}:${start}:${end}`}
+                period={period} anchor={anchor} bounds={{ start, end }} resolution={resolution}
+                group={group} visible={visible} hasBridgedGaps={hasBridgedGaps} series={series} />
             </div>
-            <div className="air-quality__cards" role="group" aria-label={`${selected.name} · időszakátlagok`}>
-              {METRICS.map(({ key, color, label, unit }) => {
-                const { count, value, last } = selected.metrics[key];
-                return <button type="button" className="air-quality__tile" key={key} aria-pressed={metricKey === key}
-                  onClick={() => { setSelectedTown(selected.id); setMetricKey(key); }}>
-                  <span><i style={{ backgroundColor: color }} />{label}</span>
-                  <strong>{value === null ? "—" : formatNumber(value, 1)} <small>{unit}</small></strong>
-                  <small>{count ? `${count} mérő · ${dateLabel(last)}` : "Nincs időszaki adat"}</small>
-                </button>;
+            <div className="air-quality__cards" role="group" aria-label={`${selected.name} · adatsorok be- és kikapcsolása`}>
+              {cards.map(({ metric: { key, color, label, unit }, trend }) => {
+                const { count, value, last, reports } = selected.metrics[key];
+                const shown = !hidden.includes(key);
+                return <div key={key} className={`personal-sensor__metric${shown ? " is-selected" : ""}`}
+                  style={{ "--series-color": color } as CSSProperties}>
+                  <button type="button" className="personal-sensor__metric-select" aria-pressed={shown}
+                    title={shown ? "Elrejtés a grafikonon" : "Megjelenítés a grafikonon"} onClick={() => toggleMetric(key)}>
+                    <span><i aria-hidden="true" />{label}</span>
+                    <strong>{value === null ? "—" : formatNumber(value, 1)} <small>{unit}</small></strong>
+                    {count ? <>
+                      <small>{count} mérő · {dateLabel(last)}</small>
+                      <small>{formatNumber(trend.samples)} minta{trend.coverage !== null && ` · ${formatNumber(trend.coverage, 1)}% lefedettség`}</small>
+                    </> : <small>{reports.length ? "Nincs időszaki adat" : "Nincs ilyen mérés"}</small>}
+                  </button>
+                </div>;
               })}
             </div>
-            <div className="air-quality__coverage" aria-live="polite">
-              {summary.count ? <>{trend.resolution === "hour" ? "Óránkénti" : "Napi"} átlag · {formatNumber(trend.samples)} minta
-                {trend.coverage !== null && <> · {formatNumber(trend.coverage, 1)}% lefedettség</>}
-                {segments.length > 1 && <span>Szaggatott vonal: mérési hézag.</span>}</>
-                : !summary.reports.length ? "Ezen a környéken nincs ilyen mérés a mentésben." : "A kiválasztott időszakban nincs minta."}
-            </div>
-            {!!summary.reports.length && <details className="air-quality__stations">
-              <summary>{selected.name} · mérők állapota ({summary.reports.length})</summary>
-              {summary.reports.map(({ station, value, count, latest }) => <div key={station.id}>
-                <a href={`https://maps.sensor.community/#16/${station.latitude}/${station.longitude}`} target="_blank" rel="noreferrer">#{station.id} · {station.sensorType}</a>
-                <strong>{value == null ? "—" : `${formatNumber(value, 1)} ${unit}`}</strong>
-                <small>{freshness(latest, clock)} · utolsó adat: {dateLabel(latest)} · {formatNumber(count)} időszaki minta</small>
-              </div>)}
-            </details>}
+            {hasBridgedGaps && <p className="personal-sensor__footnote">A szaggatott szakaszokon nincs mérési adat.</p>}
+            {active.map(({ metric: { key, label, unit } }) => {
+              const { reports } = selected.metrics[key];
+              return reports.length > 0 && <details key={key} className="air-quality__stations">
+                <summary>{selected.name} · {label} · mérők állapota ({reports.length})</summary>
+                {reports.map(({ station, value, count, latest }) => <div key={station.id}>
+                  <a href={`https://maps.sensor.community/#16/${station.latitude}/${station.longitude}`} target="_blank" rel="noreferrer">#{station.id} · {station.sensorType}</a>
+                  <strong>{value == null ? "—" : `${formatNumber(value, 1)} ${unit}`}</strong>
+                  <small>{freshness(latest, clock)} · utolsó adat: {dateLabel(latest)} · {formatNumber(count)} időszaki minta</small>
+                </div>)}
+              </details>;
+            })}
           </div>
         </div>
-        <RegionTable towns={towns} onSelect={(id, key) => { setSelectedTown(id); setMetricKey(key); }} />
+        <RegionTable towns={towns} onSelect={selectMeasurement} />
         <details className="air-quality__source">
           <summary>Forrás és számítás · Sensor.Community</summary>
+          <p>Az abszolút páratartalmat mérőnként az egyszerre mért hőmérsékletből és relatív páratartalomból számítjuk, majd átlagoljuk. A légnyomás a mérőhelyen érvényes, nincs tengerszintre átszámítva. Az eltérő magasságú helyek értékei ezért különbözhetnek. A hibásnak tűnő, 650–1100 hPa tartományon kívüli adatokat kihagyjuk.</p>
           <p>Az időszakátlagban egy környék minden adatot adó kültéri mérője azonos súlyú. A csempék dátuma az adott időszak utolsó érvényes mérése, bolgár időben. A lefedettség azt mutatja, az eltelt {snapshot?.samplingIntervalMinutes ?? 20} perces idősávok mekkora részében volt mérés. Friss: legfeljebb egyórás adat.</p>
           <p>A vázlatos térképen a pontok a nyilvános, közelítő mérőhelyek. A címkék a legközelebbi jelölt település környékét mutatják. A színskála nem egészségügyi besorolás.</p>
           <p><a href="https://sensor.community/" target="_blank" rel="noreferrer">Sensor.Community</a> / <a href="https://airbg.info/en/" target="_blank" rel="noreferrer">AirBG</a> · <a href="https://archive.sensor.community/" target="_blank" rel="noreferrer">Archívum</a> · <a href="https://opendatacommons.org/licenses/dbcl/1-0/" target="_blank" rel="noreferrer">DbCL v1.0</a> · Települések: <a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a> · Lekérdezés: {dateLabel(Date.parse(snapshot?.checkedAt ?? ""))}</p>

@@ -35,11 +35,11 @@ const groups = [
   },
 ] as const;
 
-export function SensorGroupPicker({ group, onSelect }: {
-  group: SensorPlotGroup; onSelect: (group: SensorPlotGroup) => void;
+export function SensorGroupPicker({ group, onSelect, label = "Mérési adat típusa" }: {
+  group: SensorPlotGroup; onSelect: (group: SensorPlotGroup) => void; label?: string;
 }) {
   const name = useId();
-  return <div className="personal-sensor__picker" role="radiogroup" aria-label="Mérési adat típusa">
+  return <div className="personal-sensor__picker" role="radiogroup" aria-label={label}>
     {groups.map(({ key, label, short, icon }) => <label key={key} title={label}>
       <input type="radio" name={name} value={key} checked={group === key} aria-label={label} onChange={() => onSelect(key)} />
       <span aria-hidden="true">

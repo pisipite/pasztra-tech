@@ -43,17 +43,31 @@ test("UTC timestamps preserve the actual observation time", () => {
   assert.equal(measurementTimestamp(null), null);
 });
 
-test("API keeps outdoor regional P1/PM10 and P2/PM2.5, not pressure-only reports", () => {
+test("API keeps outdoor regional P1/PM10 and P2/PM2.5 and ignores sea-level pressure", () => {
   const parsed = parseAirQualityApi([
     raw(),
     raw({ location: { ...raw().location, indoor: 1 } }),
     raw({ location: { ...raw().location, latitude: "43" } }),
-    raw({ sensordatavalues: [{ value_type: "pressure", value: "92000" }] }),
+    raw({ sensordatavalues: [{ value_type: "pressure_sealevel", value: "101320" }] }),
   ]);
   assert.equal(parsed.length, 1);
   assert.equal(parsed[0].id, "43449");
   assert.equal(parsed[0].townId, "dupnitsa");
   assert.deepEqual(parsed[0].points, [{ timestamp: "2026-10-02T11:59:01.000Z", pm10: 3.28, pm25: 2.6 }]);
+});
+
+test("Rila pressure is converted from Pa exactly once, with invalid channels filtered independently", () => {
+  const pressure = (value, extra = []) => raw({
+    sensor: { id: 7882, sensor_type: { name: "BMP180" } },
+    sensordatavalues: [{ value_type: "pressure", value }, ...extra],
+  });
+  const parsed = parseAirQualityApi([pressure("92227"), pressure(0), pressure(61449), pressure("bad"), pressure(162975, [{ value_type: "temperature", value: "0" }])]);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].points[0].pressure, 922.27);
+  assert.deepEqual(parsed[1].points[0], { timestamp: "2026-10-02T11:59:01.000Z", temperature: 0 });
+  const stored = mergeAirQualityStations([parsed], now);
+  assert.equal(stored[0].points[0].pressure, 922.27);
+  assert.deepEqual(mergeAirQualityStations([stored], now), stored);
 });
 
 test("outdoor weather sensors are discovered by coordinates, not fixed IDs or a PM reading", () => {
@@ -113,26 +127,36 @@ test("archive CSV rejects foreign sensors and distant historical locations", () 
   assert.throws(() => parseAirQualityArchive("<!doctype html>", station));
 });
 
-test("Pasztra's BME280 archive supplies climate history without a particle channel", async (t) => {
+test("Pasztra's previously imported BME280 archive is revisited once to recover pressure", async (t) => {
   const weather = raw({
     sensor: { id: 101312, sensor_type: { name: "BME280" } },
     location: { ...raw().location, id: 95128, latitude: "42.128", longitude: "23.224" },
     sensordatavalues: [{ value_type: "temperature", value: "0" }, { value_type: "humidity", value: "78" }],
   });
   let archiveUrl;
+  let archiveRequests = 0;
   const options = await isolatedOptions(t, { archiveDays: 1, fetchImpl: async (url) => {
     if (!url.includes("archive.sensor.community")) return Response.json([weather]);
+    archiveRequests++;
     archiveUrl = url;
     return new Response("sensor_id;sensor_type;location;lat;lon;timestamp;pressure;altitude;pressure_sealevel;temperature;humidity\n"
       + "101312;BME280;95128;42.128;23.224;2026-10-01T00:02:14;93153.84;;;0.75;69.88\n");
   } });
+  await writeFile(options.historyFile, JSON.stringify({
+    source: "measured",
+    stations: parseAirQualityApi([{ ...weather, timestamp: "2026-10-01 00:02:14" }]),
+    collection: { archiveChecks: { "101312/2026-10-01": { status: "ok", checkedAt: "2026-10-02T03:00:00Z" } } },
+  }));
   const result = await fetchAirQuality(now, options);
   assert.match(archiveUrl, /2026-10-01_bme280_sensor_101312\.csv$/);
   assert.equal(result.stations[0].locationId, "95128");
   assert.deepEqual(result.stations[0].points, [
-    { timestamp: "2026-10-01T00:02:14.000Z", temperature: 0.75, humidity: 69.88 },
+    { timestamp: "2026-10-01T00:02:14.000Z", temperature: 0.75, humidity: 69.88, pressure: 931.5384 },
     { timestamp: "2026-10-02T11:59:01.000Z", temperature: 0, humidity: 78 },
   ]);
+  // Past the normal six-hour retry window, the completed import should still be skipped.
+  await fetchAirQuality(new Date("2026-10-02T19:00:00Z"), options);
+  assert.equal(archiveRequests, 1);
 });
 
 test("an API outage publishes retained measurements with stale status and original update time", async (t) => {

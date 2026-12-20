@@ -6,6 +6,7 @@ import ts from "typescript";
 const source = await readFile(new URL("../src/blocks/air-quality/airQualityData.ts", import.meta.url), "utf8");
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
   .replace('"../../timeZone"', JSON.stringify(new URL("../shared/timeZone.mjs", import.meta.url).href))
+  .replace('"../../../shared/climateInsights.mjs"', JSON.stringify(new URL("../shared/climateInsights.mjs", import.meta.url).href))
   .replace('"../../../shared/rila.mjs"', JSON.stringify(new URL("../shared/rila.mjs", import.meta.url).href));
 const { summarizeRegion, townTrend, freshness } = await import("data:text/javascript;base64," + Buffer.from(compiled).toString("base64"));
 
@@ -41,6 +42,21 @@ test("Rila: map, tiles and trend give equal weight to instruments; coverage coun
   assert.equal(trend.samples, 3);
   assert.equal(trend.coverage, 200 / 3);
   assert.deepEqual(trend.points, [reading(0, { pm25: 8 })]);
+});
+
+test("Rila: humidity is derived per real pair, never from town averages, neighbours or different times", () => {
+  const { towns: [town] } = summarizeRegion([
+    instrument("a", "one", [reading(1, { temperature: 0, humidity: 100, pressure: 923 }), reading(25, { temperature: 20, humidity: 50 })]),
+    instrument("b", "two", [reading(1, { temperature: 30 }), reading(21, { humidity: 99, pressure: 1629 })]),
+    instrument("c", "two", [reading(1, { humidity: 70 }), reading(65, { temperature: 20, humidity: 90 })]),
+  ], start, end, now);
+  assert.equal(town.metrics.absoluteHumidity.count, 1);
+  assert.equal(town.metrics.pressure.value, 923);
+  const trend = townTrend(town, "absoluteHumidity", start, end, now);
+  assert.equal(trend.samples, 2);
+  assert.ok(Math.abs(trend.points[0].absoluteHumidity - 6.74) < .02);
+  assert.equal(town.metrics.absoluteHumidity.value, trend.points[0].absoluteHumidity);
+  assert.deepEqual(townTrend(town, "pressure", start, end, now).points, [reading(0, { pressure: 923 })]);
 });
 
 test("Rila: daily averages follow Bulgaria's calendar and never fill gaps", () => {

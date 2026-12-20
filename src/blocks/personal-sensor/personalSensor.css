@@ -1,5 +1,5 @@
 .personal-sensor {
-  container: personal-sensor / inline-size;
+  container: sensor-panel / inline-size;
   --panel-space: clamp(12px, 1.8vw, 24px);
   --personal-pm25: var(--atlas-clay);
   --personal-pm10: var(--atlas-ochre);
@@ -47,11 +47,11 @@
 .personal-sensor__picker input:checked + span { background: var(--text-primary); color: var(--surface-card); }
 [data-theme="dark"] .personal-sensor__picker input:checked + span { background: var(--poster-yellow); color: var(--surface-page); }
 .personal-sensor__picker input:focus-visible + span { outline: 2px solid var(--accent-focus); outline-offset: 2px; }
-@container personal-sensor (max-width: 1050px) {
+@container sensor-panel (max-width: 1050px) {
   .personal-sensor__chart-head { flex-direction: column-reverse; align-items: stretch; }
   .personal-sensor__picker label > span { padding-inline: 5px; }
 }
-@container personal-sensor (max-width: 670px) {
+@container sensor-panel (max-width: 670px) {
   .personal-sensor__picker label { flex: 1 1 0; }
   .personal-sensor__picker label > span { flex-direction: column; gap: 3px; padding-inline: 0; font-size: 11px; }
   .personal-sensor__picker label > span > span { display: none; }
@@ -90,7 +90,7 @@
   .personal-sensor__metric-select > span:first-child { padding-inline-end: 0; }
   .personal-sensor__metric-select > strong { grid-row: 1 / span 3; grid-column: 2; }
 }
-@container personal-sensor (max-width: 870px) {
+@container sensor-panel (max-width: 870px) {
   .personal-sensor__metrics { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .personal-sensor__metric:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .personal-sensor__metric:nth-child(even) .personal-sensor__info-panel { right: 0; left: auto; }
@@ -158,7 +158,7 @@
 .personal-sensor__reference-content a { color: var(--text-primary); text-underline-offset: 3px; }
 .personal-sensor__footnote { margin: 7px 0 0; color: var(--text-secondary); font-size: 11px; line-height: 1.6; }
 .personal-sensor > .personal-sensor__empty { padding: 14px; text-align: center; min-height: calc(44px + max(285px, 28.5cqi)); }
-@container personal-sensor (max-width: 580px) {
+@container sensor-panel (max-width: 580px) {
   .personal-sensor > .personal-sensor__empty { min-height: 265px; }
 }
 @media (max-width: 700px) { .personal-sensor__axis { font-size: 18px; } }

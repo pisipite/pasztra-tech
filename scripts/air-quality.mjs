@@ -43,15 +43,17 @@ function stationMetadata(id, latitude, longitude, sensorType = "", locationId) {
   };
 }
 
-const keys = ["pm10", "pm25", "temperature", "humidity"];
-const fields = { pm10: "P1", pm25: "P2", temperature: "temperature", humidity: "humidity" };
+const fields = { pm10: "P1", pm25: "P2", temperature: "temperature", humidity: "humidity", pressure: "pressure" };
+const keys = Object.keys(fields);
 
-function measurement(time, read) {
+function measurement(time, read, pressureUnit) {
   const timestamp = measurementTimestamp(time);
   if (!timestamp) return null;
   const point = { timestamp };
   for (const key of keys) {
-    const value = numeric(read(key));
+    const raw = numeric(read(key));
+    // Both Sensor.Community feeds use Pa. Restored snapshots already contain hPa.
+    const value = key === "pressure" && pressureUnit === "Pa" && raw !== null ? Number((raw / 100).toFixed(4)) : raw;
     if (validRilaValue(key, value)) point[key] = value;
   }
   if (point.pm10 != null || point.pm25 != null) {
@@ -70,7 +72,7 @@ export function parseAirQualityApi(rows) {
     const station = stationMetadata(row.sensor?.id, numeric(location.latitude), numeric(location.longitude), row.sensor?.sensor_type?.name, location.id);
     if (!station) return [];
     const values = new Map((Array.isArray(row.sensordatavalues) ? row.sensordatavalues : []).map((value) => [value?.value_type, value?.value]));
-    const point = measurement(row.timestamp, (key) => values.get(fields[key]));
+    const point = measurement(row.timestamp, (key) => values.get(fields[key]), "Pa");
     return point ? [{ ...station, points: [point] }] : [];
   });
 }
@@ -88,7 +90,7 @@ export function parseAirQualityArchive(csv, expectedStation) {
     const latitude = numeric(values[index.lat]);
     const longitude = numeric(values[index.lon]);
     if (!inRegion(latitude, longitude) || moved(expectedStation, latitude, longitude)) continue;
-    const point = measurement(values[index.timestamp], (key) => values[index[fields[key]]]);
+    const point = measurement(values[index.timestamp], (key) => values[index[fields[key]]], "Pa");
     if (point) points.push(point);
   }
   return { ...expectedStation, points };
@@ -130,7 +132,7 @@ export function mergeAirQualityStations(collections, now = new Date()) {
       const previous = stations.get(metadata.id);
       const samples = previous && !moved(previous, metadata.latitude, metadata.longitude) ? previous.samples : new Map();
       for (const raw of Array.isArray(item.points) ? item.points : []) {
-        const point = measurement(raw?.timestamp, (key) => raw[key]);
+        const point = measurement(raw?.timestamp, (key) => raw[key], "hPa");
         if (!point) continue;
         const time = Date.parse(point.timestamp);
         if (time < firstTime || time > lastTime) continue;
@@ -185,7 +187,10 @@ function archiveTasks(stations, archiveChecks, now, initialDays) {
       if (now.getTime() - Date.parse(station.points.at(-1).timestamp) > initialDays * dayMs) continue;
       const key = `${station.id}/${day}`;
       const previous = archiveChecks[key];
-      if (previous?.status === "ok") continue;
+      // Revisit old climate CSVs once, within the normal bounded backfill,
+      // because the previous importer discarded station pressure.
+      const needsPressure = /^bm[ep]/i.test(station.sensorType) && !previous?.pressureChecked;
+      if (previous?.status === "ok" && !needsPressure) continue;
       // Daily exports arrive around 08:00 UTC. Missing/failed days retry later,
       // without requesting every missing file at each scheduled collection.
       if (previous?.checkedAt && now.getTime() - Date.parse(previous.checkedAt) < 6 * 60 * 60_000) continue;
@@ -198,7 +203,7 @@ function archiveTasks(stations, archiveChecks, now, initialDays) {
 /**
  * Collect real outdoor observations with bounded, resumable archive backfill.
  * Returns {source, checkedAt, updatedAt, sourceName, sourceUrl, status, error,
- * stations:[{id,name,latitude,longitude,points:[{timestamp,pm10?,pm25?,temperature?,humidity?}]}], ...}.
+ * stations:[{id,name,latitude,longitude,points:[{timestamp,pm10?,pm25?,temperature?,humidity?,pressure?}]}], ...}.
  * updatedAt is the last observation (null if none), never the collection time.
  * Optional paths/fetchImpl/limits allow isolated tests and first-time seeding.
  */
@@ -243,7 +248,7 @@ export async function fetchAirQuality(now = new Date(), options = {}) {
         const csv = await request(fetchImpl, url, Math.max(1, Math.min(timeoutMs, deadline - Date.now())), "csv");
         const parsed = parseAirQualityArchive(csv, station);
         archived.push(parsed);
-        archiveChecks[key] = { checkedAt: now.toISOString(), status: parsed.points.length ? "ok" : "empty" };
+        archiveChecks[key] = { checkedAt: now.toISOString(), status: parsed.points.length ? "ok" : "empty", pressureChecked: true };
       } catch {
         archiveChecks[key] = { checkedAt: now.toISOString(), status: "failed" };
       }
@@ -263,7 +268,7 @@ export async function fetchAirQuality(now = new Date(), options = {}) {
     archiveUrl: AIR_QUALITY_SOURCE.archiveUrl,
     status: !stations.length ? "unavailable" : error || !fresh ? "stale" : "ok",
     error,
-    units: { pm25: "µg/m³", pm10: "µg/m³", temperature: "°C", humidity: "%" },
+    units: { pm25: "µg/m³", pm10: "µg/m³", temperature: "°C", humidity: "%", pressure: "hPa" },
     samplingIntervalMinutes: AIR_QUALITY_SOURCE.samplingIntervalMinutes,
     stations,
     coverage: {

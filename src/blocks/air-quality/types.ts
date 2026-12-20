@@ -4,6 +4,7 @@ export interface AirQualityPoint {
   pm25?: number | null;
   temperature?: number | null;
   humidity?: number | null;
+  pressure?: number | null;
 }
 
 export interface AirQualityStation {
@@ -28,4 +29,4 @@ export interface AirQualityData {
   stations: AirQualityStation[];
 }
 
-export type AirMetric = "pm25" | "pm10" | "temperature" | "humidity";
+export type AirMetric = "pm25" | "pm10" | "temperature" | "humidity" | "absoluteHumidity" | "pressure";

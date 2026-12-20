@@ -9,7 +9,7 @@ import { usePeriodSelection } from "../../usePeriodSelection";
 import { batterySensorPoints, goveeSensorPoints, recentSensorTrend, sensorChartData, sensorMetricGroup, thermostatSensorPoints } from "./sensorData";
 import { PersonalSensorPlot } from "./PersonalSensorPlot";
 import { SensorGroupPicker } from "./SensorGroupPicker";
-import type { SensorPlotGroup } from "./sensorPlot";
+import { useSensorFilters } from "./useSensorFilters";
 import { SensorClimateHighlights } from "./SensorClimateHighlights";
 import { absoluteHumidityPoints, currentHumidity } from "./humidity";
 import { lastDailyParticulate, PARTICULATE_LIMITS, PARTICULATE_SOURCES, pm10DailyLimit, pm10LimitForDay, WHO_PM25_DAILY_GUIDELINE } from "./particulateReference";
@@ -64,13 +64,8 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
   const { data, clock, busy, message, refreshLocal } = sensor;
   const selection = usePeriodSelection();
   const { period, anchor, customStart, customEnd } = selection;
-  const [group, setGroup] = useState<SensorPlotGroup>("particulate");
-  const [hidden, setHidden] = useState<SensorMetric[]>([]);
+  const { group, setGroup, hidden, toggleMetric } = useSensorFilters();
   const [openInfo, setOpenInfo] = useState<SensorMetric | null>(null);
-  function toggleMetric(key: SensorMetric) {
-    setOpenInfo(null);
-    setHidden((keys) => keys.includes(key) ? keys.filter((item) => item !== key) : [...keys, key]);
-  }
   const isTemperatureView = group === "temperature";
   const isAbsolute = group === "absoluteHumidity";
   const { readings, ventilation } = currentHumidity(data, clock);
@@ -183,7 +178,7 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
         return <div key={key} className={`personal-sensor__metric${isSelected ? " is-selected" : ""}${openInfo === key ? " is-info-open" : ""}`}
           style={{ "--series-color": metric.color } as CSSProperties} onKeyDown={(event) => { if (event.key === "Escape") setOpenInfo(null); }}>
           <button type="button" className="personal-sensor__metric-select" aria-pressed={isSelected}
-            title={isSelected ? "Elrejtés a grafikonon" : "Megjelenítés a grafikonon"} onClick={() => toggleMetric(key)}>
+            title={isSelected ? "Elrejtés a grafikonon" : "Megjelenítés a grafikonon"} onClick={() => { toggleMetric(key); setOpenInfo(null); }}>
             <span>
               <i aria-hidden="true" />
               {metric.shortLabel ? <>

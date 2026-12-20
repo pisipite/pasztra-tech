@@ -24,22 +24,29 @@ function labelPosition(town: Town): [number, number] {
   return labels[town.id] ?? [x, y];
 }
 
-type Props = { towns: Town[]; selectedId?: string; metric: Metric; onSelect: (id: string) => void };
+type Props = {
+  towns: Town[];
+  selectedId?: string;
+  metric?: Metric;
+  visible: Metric[];
+  onSelect: (id: string) => void;
+  onMetric: (key: Metric["key"]) => void;
+};
 
-export function RilaMap({ towns, selectedId, metric, onSelect }: Props) {
+export function RilaMap({ towns, selectedId, metric, visible, onSelect, onMetric }: Props) {
   const sites = towns.flatMap((town) => {
     const places = new Map<string, { x: number; y: number; readings: number[] }>();
     for (const station of town.stations) {
       const pin = places.get(station.site) ?? { ...project(station), readings: [] };
-      const { count, sum } = station.values[metric.key];
-      if (count) pin.readings.push(sum / count);
+      const reading = metric && station.values[metric.key];
+      if (reading?.count) pin.readings.push(reading.sum / reading.count);
       places.set(station.site, pin);
     }
     return [...places.entries()].map(([site, { x, y, readings }]) => ({
       site, town, x, y, value: readings.length ? readings.reduce((a, b) => a + b) / readings.length : null,
     }));
   });
-  const describe = (value: number | null) => value === null ? "Nincs adat" : `${formatNumber(value, 1)} ${metric.unit}`;
+  const describe = (value: number | null) => !metric ? "" : ` · ${metric.label}: ${value === null ? "Nincs adat" : `${formatNumber(value, 1)} ${metric.unit}`}`;
   return <section className="air-quality__geography" aria-label="Mérőhelyek térképe">
     <div className="air-quality__map">
       <svg viewBox="0 0 1000 780" preserveAspectRatio="none" aria-hidden="true">
@@ -65,22 +72,29 @@ export function RilaMap({ towns, selectedId, metric, onSelect }: Props) {
       {!towns.some((town) => town.id === "rila") && <span className="air-quality__landmark" aria-hidden="true">· Rila</span>}
       {sites.map(({ site, town, x, y, value }) =>
         <button key={site} type="button" className="air-quality__pin" tabIndex={-1}
-          style={{ ...position(x, y), backgroundColor: metricColor(metric, value) }}
-          aria-label={`${town.name}, mérőhely: ${describe(value)}`} title={`${town.name} · ${describe(value)}`} onClick={() => onSelect(town.id)} />)}
+          style={{ ...position(x, y), backgroundColor: metric ? metricColor(metric, value) : "currentColor" }}
+          aria-label={`${town.name}, mérőhely${describe(value)}`} title={`${town.name}${describe(value)}`} onClick={() => onSelect(town.id)} />)}
       {towns.map((town) => {
-        const { value } = town.metrics[metric.key];
+        const value = metric ? town.metrics[metric.key].value : null;
         return <button key={town.id} type="button" className="air-quality__town"
-          style={{ ...position(...labelPosition(town)), borderLeftColor: metricColor(metric, value) }}
-          aria-label={`${town.name} környéke: ${describe(value)}`} aria-pressed={town.id === selectedId} onClick={() => onSelect(town.id)}>
-          <strong>{town.name}</strong><span>{value === null ? "—" : formatNumber(value, 1)}</span>
+          style={{ ...position(...labelPosition(town)), borderLeftColor: metric ? metricColor(metric, value) : "transparent" }}
+          aria-label={`${town.name} környéke${describe(value)}`} aria-pressed={town.id === selectedId} onClick={() => onSelect(town.id)}>
+          <strong>{town.name}</strong>{metric && <span>{value === null ? "—" : formatNumber(value, 1)}</span>}
         </button>;
       })}
     </div>
     <div className="air-quality__legend">
-      <strong>{metric.label} · {metric.unit}</strong>
-      {metric.colors.map((color, i) => <span key={color}><i style={{ backgroundColor: color }} />
-        {i === 0 ? `< ${metric.limits[0]}` : i === metric.limits.length ? `≥ ${metric.limits[i - 1]}` : `${metric.limits[i - 1]}–${metric.limits[i]}`}</span>)}
-      <span><i style={{ backgroundColor: metricColor(metric, null) }} />Nincs adat</span>
+      {metric ? <>
+        {visible.length > 1 ? <div role="group" aria-label="A térképen megjelenő adatsor">
+          Térkép:
+          {visible.map(({ key, label }) => <button key={key} type="button" aria-pressed={metric.key === key}
+            onClick={() => onMetric(key)}>{label}</button>)}
+          {metric.unit}
+        </div> : <strong>{metric.label} · {metric.unit}</strong>}
+        {metric.colors.map((color, i) => <span key={color}><i style={{ backgroundColor: color }} />
+          {i === 0 ? `< ${metric.limits[0]}` : i === metric.limits.length ? `≥ ${metric.limits[i - 1]}` : `${metric.limits[i - 1]}–${metric.limits[i]}`}</span>)}
+        <span><i style={{ backgroundColor: metricColor(metric, null) }} />Nincs adat</span>
+      </> : <strong>Mérőhelyek · minden adatsor kikapcsolva</strong>}
     </div>
   </section>;
 }

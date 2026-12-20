@@ -31,6 +31,8 @@ export function validRilaValue(key, value) {
   if (!Number.isFinite(value)) return false;
   if (key === "temperature") return value >= -60 && value <= 60;
   if (key === "humidity") return value >= 0 && value <= 100;
+  // Local plausibility window for station pressure (hPa), not a sea-level correction.
+  if (key === "pressure") return value >= 650 && value <= 1100;
   return value >= 0;
 }
 
