@@ -4,7 +4,8 @@ import { isValidClimateValues } from "../../../shared/climateValidity.mjs";
 import type { BatteryTemperaturePoint, PeriodKey } from "../../types";
 import type { GoveeReading, PersonalSensorData, SensorChartPoint, SensorMetric, SensorPoint, ThermostatReading } from "./types";
 
-const SENSOR_METRICS: SensorMetric[] = ["pm25", "pm10", "temperature", "humidity", "pressure", "indoorTemperature", "goveeTemperature", "goveeHumidity", "batteryTemperature"];
+const SENSOR_METRICS: SensorMetric[] = ["pm25", "pm10", "temperature", "humidity", "pressure", "indoorTemperature",
+  "goveeTemperature", "goveeHumidity", "batteryTemperature", "absoluteHumidity", "goveeAbsoluteHumidity"];
 const TEMPERATURE_METRICS = ["temperature", "indoorTemperature", "goveeTemperature", "batteryTemperature"] as const;
 const sampleSlotMs = 10 * 60_000;
 const sampleSlotStart = (time: number) => Math.floor(time / sampleSlotMs) * sampleSlotMs;
@@ -12,6 +13,7 @@ const sampleSlotStart = (time: number) => Math.floor(time / sampleSlotMs) * samp
 export function sensorMetricGroup(key: SensorMetric) {
   if (key === "pm25" || key === "pm10") return "particulate";
   if (key === "indoorTemperature" || key === "goveeTemperature" || key === "batteryTemperature") return "temperature";
+  if (key === "goveeAbsoluteHumidity") return "absoluteHumidity";
   return key === "goveeHumidity" ? "humidity" : key;
 }
 

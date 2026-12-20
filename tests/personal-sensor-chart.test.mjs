@@ -16,6 +16,9 @@ async function moduleUrl(path, replacements) {
 }
 const timeUrl = new URL("../shared/timeZone.mjs", import.meta.url).href;
 const climateUrl = new URL("../shared/climateValidity.mjs", import.meta.url).href;
+const { absoluteHumidityPoints, currentHumidity } = await import(await moduleUrl("../src/blocks/personal-sensor/humidity.ts", {
+  "../../../shared/climateInsights.mjs": new URL("../shared/climateInsights.mjs", import.meta.url).href,
+}));
 const dateUrl = await moduleUrl("../src/dateUtils.ts", { "./timeZone": timeUrl });
 const sensorUrl = await moduleUrl("../src/blocks/personal-sensor/sensorData.ts", {
   "../../timeZone": timeUrl, "../../dateUtils": dateUrl, "../../../shared/climateValidity.mjs": climateUrl,
@@ -38,6 +41,33 @@ const points = [
 ];
 const anchor = calendarDate(2026, 10, 30, 12);
 const now = Date.parse("2026-10-30T13:00:00Z");
+
+test("ventilation compares dew points, not relative humidity, and skips unreliable pairs", () => {
+  const date = (minutes) => new Date(now - minutes * 60_000).toISOString();
+  const sample = (value) => ({ timestamp: date(4), value });
+  const data = {
+    status: "ok", latest: { temperature: sample(0), humidity: sample(90) },
+    govee: { status: "ok", points: [{ timestamp: date(6), temperature: 20, humidity: 50 }] },
+  };
+  const { readings, ventilation } = currentHumidity(data, now);
+  assert.equal(ventilation.effect, "dry");
+  assert.ok(readings.absoluteHumidity.value < readings.goveeAbsoluteHumidity.value);
+  assert.equal(readings.goveeAbsoluteHumidity.timestamp, date(6));
+  const check = (inside) => currentHumidity({ ...data, govee: { ...data.govee, points: [{ ...data.govee.points[0], ...inside }] } }, now).ventilation;
+  assert.equal(check({ temperature: 0, humidity: 50 }).effect, "humidify");
+  assert.equal(check({ temperature: 1, humidity: 89 }).effect, "neutral");
+  assert.equal(check({ timestamp: date(20) }), null);
+  assert.equal(check({ timestamp: date(-1) }), null);
+  assert.equal(check({ humidity: 0 }), null);
+  assert.equal(currentHumidity(data, now + 31 * 60_000).ventilation, null);
+  assert.equal(currentHumidity({ ...data, status: "stale" }, now).ventilation, null);
+  assert.equal(currentHumidity({ ...data, govee: { ...data.govee, status: "stale" } }, now).ventilation, null);
+  assert.equal(currentHumidity({ ...data, govee: undefined }, now).ventilation, null);
+  assert.equal(currentHumidity(null, now).ventilation, null);
+  const incomplete = currentHumidity({ ...data, latest: { ...data.latest, humidity: { value: 90, timestamp: date(8) } } }, now);
+  assert.equal(incomplete.readings.absoluteHumidity, undefined);
+  assert.equal(incomplete.ventilation, null);
+});
 
 test("the cover uses the temperature and clock from each source without treating absence as zero", () => {
   const outsideAt = "2026-10-30T12:50:00Z", largeHouseAt = "2026-10-30T12:05:00Z", smallHouseAt = "2026-10-30T12:55:00Z";
@@ -154,6 +184,40 @@ test("Govee temperatures and humidity share a chart with the right units, preser
   ]).map((row) => [row.humidity, row.goveeHumidity, row.goveeTemperature]), [[undefined, 64, undefined], [undefined, 65, undefined], [50, undefined, undefined]]);
   const month = show(govee, "month");
   assert.deepEqual(month[0].ranges, { goveeTemperature: { min: 0, max: 9.4 }, goveeHumidity: { min: 64, max: 65 } });
+});
+
+test("absolute humidity is calculated per original pair, then averaged and plotted on a common axis", () => {
+  const outside = absoluteHumidityPoints([
+    { timestamp: "2026-10-30T10:00:00.000Z", temperature: 0, humidity: 100 },
+    { timestamp: "2026-10-30T10:10:00.000Z", temperature: 20, humidity: 50 },
+    { timestamp: "2026-10-30T10:20:00.000Z", temperature: 9, humidity: 40,
+      observedAt: { temperature: "2026-10-30T10:21:00Z", humidity: "2026-10-30T10:28:00Z" } },
+    { timestamp: "2026-10-30T10:30:00.000Z", humidity: 30 },
+    { timestamp: "2026-10-30T10:40:00.000Z", temperature: 10, humidity: 70,
+      observedAt: { temperature: "2026-10-30T10:40:00.000Z" } },
+    { timestamp: "2026-10-30T13:10:00.000Z", temperature: 10, humidity: 45 },
+  ], "absoluteHumidity", now);
+  const inside = absoluteHumidityPoints(goveeSensorPoints([
+    { timestamp: "2026-10-30T10:02:00Z", temperature: 10, humidity: 70 },
+    { timestamp: "2026-10-30T11:05:00Z", temperature: 12, humidity: 75 },
+  ], now), "goveeAbsoluteHumidity", now);
+  assert.equal(outside.length, 2);
+  const chart = (points, period) => sensorChartData(points, period, anchor, "", "", now).data;
+  const readout = sensorChartReadout([
+    { key: "absoluteHumidity", data: chart(outside, "day") },
+    { key: "goveeAbsoluteHumidity", data: chart(inside, "day") },
+  ]);
+  assert.equal(readout.length, 3);
+  assert.ok(Math.abs(readout[0].absoluteHumidity - 4.85) < 0.02);
+  assert.ok(Math.abs(readout[0].goveeAbsoluteHumidity - 6.56) < 0.02);
+  assert.equal(readout[1].goveeAbsoluteHumidity, undefined);
+  assert.equal(readout[2].absoluteHumidity, undefined);
+  const [monthly] = chart(outside, "month");
+  assert.equal(monthly.absoluteHumidity, (outside[0].absoluteHumidity + outside[1].absoluteHumidity) / 2);
+  assert.deepEqual(monthly.ranges.absoluteHumidity, { min: outside[0].absoluteHumidity, max: outside[1].absoluteHumidity });
+  assert.equal(sensorMetricGroup("absoluteHumidity"), sensorMetricGroup("goveeAbsoluteHumidity"));
+  assert.notEqual(sensorMetricGroup("absoluteHumidity"), sensorMetricGroup("humidity"));
+  assert.equal(sensorValueAxis("absoluteHumidity", [0.3, 1]).minimum, 0);
 });
 
 test("the value axis includes and labels nearby zero Celsius and 1,000 hPa without duplicate ticks", () => {

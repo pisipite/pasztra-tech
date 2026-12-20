@@ -1,7 +1,8 @@
 import type { BatteryTemperaturePoint } from "../../types";
 
 export type OutdoorSensorMetric = "pm25" | "pm10" | "temperature" | "humidity" | "pressure";
-export type SensorMetric = OutdoorSensorMetric | "indoorTemperature" | "goveeTemperature" | "goveeHumidity" | "batteryTemperature";
+export type SensorMetric = OutdoorSensorMetric | "indoorTemperature" | "goveeTemperature" | "goveeHumidity" | "batteryTemperature"
+  | "absoluteHumidity" | "goveeAbsoluteHumidity";
 export interface SensorPoint {
   timestamp: string;
   pm25?: number;
@@ -12,6 +13,8 @@ export interface SensorPoint {
   indoorTemperature?: number;
   goveeTemperature?: number;
   goveeHumidity?: number;
+  absoluteHumidity?: number;
+  goveeAbsoluteHumidity?: number;
   batteryTemperature?: number;
   observedAt?: Partial<Record<SensorMetric, string>>;
 }

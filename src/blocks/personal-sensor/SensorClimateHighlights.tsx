@@ -1,9 +1,19 @@
 import { useState } from "react";
 import { dewPointC, freshSensorClimate } from "../../../shared/climateInsights.mjs";
 import { formatNumber } from "../../formatUtils";
+import { maxComparisonMinutes, ventilationThresholdC, type currentHumidity } from "./humidity";
 import type { PersonalSensorData } from "./types";
 
-export function SensorClimateHighlights({ data, clock }: { data: PersonalSensorData | null; clock: number }) {
+type Ventilation = ReturnType<typeof currentHumidity>["ventilation"];
+const advice = {
+  dry: "Most szárítana.",
+  humidify: "Most párásítana.",
+  neutral: "Kicsi a különbség.",
+};
+
+export function SensorClimateHighlights({ data, clock, ventilation }: {
+  data: PersonalSensorData | null; clock: number; ventilation: Ventilation;
+}) {
   const [pinned, setPinned] = useState(false);
   const [hover, setHover] = useState<"idle" | "active" | "dismissed">("idle");
   const showTwins = pinned || hover === "active";
@@ -33,5 +43,17 @@ export function SensorClimateHighlights({ data, clock }: { data: PersonalSensorD
         <ol>{twins.map((twin) => <li key={`${twin.city}-${twin.country}`}><b>{twin.city}</b><span>{twin.country} · {formatNumber(twin.temperatureC, 1)} °C · {formatNumber(twin.humidityPct, 0)}%</span></li>)}</ol>
       </div>
     </div> : <div className="personal-sensor__highlight personal-sensor__highlight--unavailable"><strong>Éppen mint</strong><small>{!data ? "Mérésre vár" : "Nincs friss összehasonlítható adat."}</small></div>}
+    <details className="personal-sensor__highlight personal-sensor__ventilation">
+      <summary>Kisház · szellőztetés: <strong>{ventilation ? advice[ventilation.effect] : "Nincs friss adatpár."}</strong></summary>
+      <div className="personal-sensor__highlight-content">
+        {ventilation?.effect === "dry" && <p>Ha csökkentenéd a páratartalmat, most érdemes szellőztetni.</p>}
+        {ventilation?.effect === "humidify" && <p>Ha csökkentenéd a páratartalmat, várj szárazabb kinti levegőre.</p>}
+        {ventilation ? <p>Harmatpont most: kint <strong>{formatNumber(ventilation.outdoorDewPoint, 1)} °C</strong>,
+          a Kisházban <strong>{formatNumber(ventilation.indoorDewPoint, 1)} °C</strong>.</p>
+          : <p>A becsléshez friss kültéri mérés és Govee-lekérdezés kell, legfeljebb {maxComparisonMinutes} perc eltéréssel.</p>}
+        <p>Az alacsonyabb harmatpontú levegő szárazabb. {ventilationThresholdC} °C-nál kisebb eltérésnél a hatás bizonytalan.
+          A becslés csak a nedvességre vonatkozik, a szálló porra és a hőveszteségre nem.</p>
+      </div>
+    </details>
   </div>;
 }

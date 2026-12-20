@@ -1,4 +1,4 @@
-export type SensorPlotGroup = "particulate" | "temperature" | "humidity" | "pressure";
+export type SensorPlotGroup = "particulate" | "temperature" | "humidity" | "absoluteHumidity" | "pressure";
 export type PlotWindow = { start: number; end: number };
 
 const maxZoom = 32;
@@ -95,6 +95,7 @@ export function sensorValueAxis(group: SensorPlotGroup, values: readonly number[
   if (!hasData) { low = 0; high = 1; }
   const padding = Math.max((high - low) * .12, group === "pressure" ? .5 : 1);
   let minimum = group === "particulate" ? 0 : low - padding;
+  if (group === "absoluteHumidity") minimum = Math.max(0, minimum);
   let maximum = Math.max(minimum + 1, high + padding);
 
   const candidate = group === "temperature" ? { value: 0, near: 2 }

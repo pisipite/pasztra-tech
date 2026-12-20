@@ -17,10 +17,23 @@ export function freshSensorClimate(latest, nowMs = Date.now()) {
   return { temperatureC: temperature.value, humidityPct: humidity.value };
 }
 
-export function dewPointC(temperatureC, humidityPct) {
+// Magnus saturation pressure over water (hPa); use the same approximation
+// for the dew point and the actual water vapour density.
+function magnusLogRatio(temperatureC, humidityPct) {
   if (!isValidClimateValues(temperatureC, humidityPct) || temperatureC <= -45 || temperatureC >= 80) return null;
-  // Magnus approximation: the air's dew point, not a wall-surface temperature.
-  const gamma = Math.log(humidityPct / 100) + 17.62 * temperatureC / (243.12 + temperatureC);
+  return Math.log(humidityPct / 100) + 17.62 * temperatureC / (243.12 + temperatureC);
+}
+
+export function absoluteHumidityGm3(temperatureC, humidityPct) {
+  const gamma = magnusLogRatio(temperatureC, humidityPct);
+  if (gamma === null) return null;
+  const vapourPressureHpa = 6.112 * Math.exp(gamma);
+  return 216.679 * vapourPressureHpa / (273.15 + temperatureC);
+}
+
+export function dewPointC(temperatureC, humidityPct) {
+  const gamma = magnusLogRatio(temperatureC, humidityPct);
+  if (gamma === null) return null;
   const result = 243.12 * gamma / (17.62 - gamma);
   return Number.isFinite(result) ? result : null;
 }

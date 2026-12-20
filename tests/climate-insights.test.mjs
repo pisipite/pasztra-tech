@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dewPointC, freshSensorClimate, recentClimateChange } from "../shared/climateInsights.mjs";
+import { absoluteHumidityGm3, dewPointC, freshSensorClimate, recentClimateChange } from "../shared/climateInsights.mjs";
 
 test("own climate comparison requires fresh, close measurements and accepts zero Celsius", () => {
   const time = Date.parse("2026-11-01T13:00:00Z");
@@ -14,6 +14,15 @@ test("own climate comparison requires fresh, close measurements and accepts zero
 });
 
 const NOW = Date.parse("2026-10-26T12:00:00Z");
+
+test("absolute humidity estimates vapour density, including freezing and subzero air", () => {
+  for (const [t, rh, expected] of [[20, 50, 8.62], [0.1, 90.08, 4.40], [0, 100, 4.85], [-5, 80, 2.73]]) {
+    assert.ok(Math.abs(absoluteHumidityGm3(t, rh) - expected) < 0.02);
+  }
+  for (const [t, rh] of [[0, 0], [10, 101], [-143, 50], [null, 50], [25, undefined], [NaN, 30]]) {
+    assert.equal(absoluteHumidityGm3(t, rh), null);
+  }
+});
 const current = { temperatureC: 21.5, humidityPct: 58, updatedAt: new Date(NOW).toISOString() };
 const history = Array.from({ length: 10 }, (_, index) => ({
   timestamp: new Date(NOW - (9 - index) * 20 * 60_000).toISOString(),

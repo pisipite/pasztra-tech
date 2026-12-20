@@ -165,7 +165,7 @@ export function PersonalSensorPlot({ period, anchor, bounds, resolution, group, 
       return { ratio, label: formatter.format(new Date(timeAt(view, ratio) - (index === divisions && !showTimes ? 1 : 0))) };
     });
   const columns = ticks.map(({ ratio }) => left + ratio * plotWidth);
-  const smallDots = group === "temperature" || group === "humidity";
+  const smallDots = group === "temperature" || group === "humidity" || group === "absoluteHumidity";
   const showReadout = Boolean(active) || pinned !== null || shown.length === 0;
 
   if (!hasMeasurements) return <div className="personal-sensor__empty atlas-chart">Erre az időszakra nincs mért adat.</div>;
