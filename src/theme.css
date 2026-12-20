@@ -113,7 +113,7 @@
   box-shadow: none;
 }
 [data-theme="dark"] :is(.analysis-toolbar h2, .forecast-head h2, .sun-horizon-head h2, .planner-head h2, .card__head h2, .climate-chart-heading > div:first-child strong, .section-header h2, .bulgaria-mix .section-header h2, .bulgaria-mix h2, .bulgaria-mix__home h3, .air-quality h2, .energy-news h2) { color: var(--dark-text); }
-[data-theme="dark"] :is(.section-header__lead > p, .bulgaria-mix__freshness, .energy-news__status, .energy-news__foot, .forecast-subtitle, .air-quality__updated, .air-quality__status) { color: var(--dark-muted); }
+[data-theme="dark"] :is(.section-header__lead > p, .bulgaria-mix__freshness, .energy-news__status, .energy-news__foot, .forecast-subtitle) { color: var(--dark-muted); }
 [data-theme="dark"] :is(.eyebrow, .solar-card .eyebrow) { color: var(--poster-orange); }
 [data-theme="dark"] :is(.period-tabs, .forecast-tabs, .planner-day-tabs, .climate-aggregation, .energy-news-controls) { background: var(--dark-raised); border-color: var(--dark-border); }
 [data-theme="dark"] :is(.period-tabs, .forecast-tabs, .planner-day-tabs, .climate-aggregation, .energy-news-controls) button { color: var(--dark-text); }
@@ -218,7 +218,7 @@
 [data-theme="dark"] .plant-map-stage { background: #112a34; }
 [data-theme="dark"] .plant-map-country { fill: #22444d; stroke: #88b4af; }
 
-/* News and air-quality controls retain the same chart/card contrast. */
+/* News controls retain the same chart/card contrast. */
 [data-theme="dark"] .energy-news-card { color: var(--dark-text); border-color: var(--dark-border); background: var(--dark-raised); }
 [data-theme="dark"] .energy-news-card.is-lead { background: #0b3037; }
 [data-theme="dark"] :is(.energy-news-card__meta, .energy-news-card > p, .energy-news-source small, .energy-news__foot, .energy-news-empty) { color: var(--dark-muted); }
@@ -227,16 +227,6 @@
 [data-theme="dark"] .energy-news-card.category-renewables .energy-news-card__labels span { color: #a4d9a0; }
 [data-theme="dark"] .energy-news-outage { color: var(--dark-text); }
 [data-theme="dark"] .energy-news-outage span { color: var(--dark-muted); }
-[data-theme="dark"] .air-quality__map-scroll { background: #142f39; }
-[data-theme="dark"] .air-quality__map-bg { fill: #142f39; }
-[data-theme="dark"] .air-quality__grid { stroke: #36525a; }
-[data-theme="dark"] .air-quality__mountain { fill: #345a61; stroke: #58827f; }
-[data-theme="dark"] .air-quality__contour { stroke: #73a19d; }
-[data-theme="dark"] :is(.air-quality__rila, .air-quality__region-label, .air-quality__landmark, .air-quality__compass, .air-quality__map-caption) { fill: #d2e5d8; }
-[data-theme="dark"] .air-quality__town { color: var(--dark-text); background: #24474d; }
-[data-theme="dark"] :is(.air-quality__legend, .air-quality__coverage, .air-quality__source) { color: var(--dark-muted); }
-[data-theme="dark"] :is(.air-quality__pollutants button, .air-quality th button, .air-quality__source a) { color: var(--dark-text); border-color: var(--dark-border); }
-[data-theme="dark"] .air-quality__status:not(:empty) { background: #24404a; }
 [data-theme="dark"] .settings { color: var(--dark-text); background: var(--dark-panel); }
 [data-theme="dark"] .settings h2 { color: var(--dark-text); }
 [data-theme="dark"] footer { color: var(--dark-muted); }

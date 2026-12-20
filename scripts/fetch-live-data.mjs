@@ -1152,7 +1152,7 @@ const [sungrow, govee, forecast, bulgariaMix, energyNews, airQuality, personalSe
   optionalSource("Előrejelzés", getSolarForecast),
   optionalSource("Bulgária energiamix", getBulgariaEnergyMix),
   optionalSource("Bolgár energiahírek", async () => addHungarianNewsTranslations(await fetchEnergyNews(now), { previousItems: previousNews?.items, requestedUrl: "" })),
-  optionalSource("Szálló por", () => fetchAirQuality(now)),
+  optionalSource("Rila és környéke", () => fetchAirQuality(now)),
   optionalSource("Saját szenzor", () => fetchPersonalSensor(now, { goveeSnapshot, batteryTemperatureChart })),
 ]);
 await mkdir(outputDir, { recursive: true });
@@ -1163,7 +1163,7 @@ const warnings = [
   }] : []),
   ...(!bulgariaMix || bulgariaMix.stale ? [sourceWarning("Bulgária", previousMix?.updatedAt)] : []),
   ...(!energyNews ? [sourceWarning("Hírek", previousNews?.updatedAt)] : []),
-  ...(!airQuality ? [sourceWarning("Szálló por", (await readPublished("air-quality"))?.updatedAt)] : []),
+  ...(!airQuality ? [sourceWarning("Rila és környéke", (await readPublished("air-quality"))?.updatedAt)] : []),
 ];
 for (const range of ["today", "7d", "30d", "year"]) {
   const dashboard = mergeDashboard({

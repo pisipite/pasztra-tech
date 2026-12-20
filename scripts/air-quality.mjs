@@ -1,19 +1,16 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { AIR_QUALITY_SOURCE, AIR_QUALITY_TOWNS } from "./data-sources/air-quality-sources.mjs";
+import { gzipSync } from "node:zlib";
+import { AIR_QUALITY_SOURCE } from "./data-sources/air-quality-sources.mjs";
+import { decodeRilaSnapshot, nearestRilaTown, validRilaValue } from "../shared/rila.mjs";
 
 const dayMs = 86_400_000;
 const sampleMs = AIR_QUALITY_SOURCE.samplingIntervalMinutes * 60_000;
 
 function numeric(value) {
-  if (value === null || value === undefined || typeof value === "boolean" || String(value).trim() === "") return null;
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
-}
-
-function concentration(value) {
-  const number = numeric(value);
-  return number !== null && number >= 0 ? number : null;
 }
 
 export function measurementTimestamp(value) {
@@ -31,23 +28,38 @@ function inRegion(latitude, longitude) {
     && latitude >= south && latitude <= north && longitude >= west && longitude <= east;
 }
 
-function nearestTown(latitude, longitude) {
-  const distanceSquared = (town) => (town.latitude - latitude) ** 2 + ((town.longitude - longitude) * Math.cos(latitude * Math.PI / 180)) ** 2;
-  return AIR_QUALITY_TOWNS.reduce((nearest, town) => distanceSquared(town) < distanceSquared(nearest) ? town : nearest);
-}
-
-function stationMetadata(id, latitude, longitude, sensorType = "") {
+function stationMetadata(id, latitude, longitude, sensorType = "", locationId) {
   if (!/^\d+$/.test(String(id)) || !inRegion(latitude, longitude)) return null;
-  const town = nearestTown(latitude, longitude);
+  const town = nearestRilaTown(latitude, longitude);
   return {
     id: String(id),
     name: `${town.name} környéke · #${id}`,
     townId: town.id,
     latitude,
     longitude,
+    ...(/^\d+$/.test(String(locationId)) ? { locationId: String(locationId) } : {}),
     sensorType: String(sensorType),
     sourceUrl: AIR_QUALITY_SOURCE.website,
   };
+}
+
+const keys = ["pm10", "pm25", "temperature", "humidity"];
+const fields = { pm10: "P1", pm25: "P2", temperature: "temperature", humidity: "humidity" };
+
+function measurement(time, read) {
+  const timestamp = measurementTimestamp(time);
+  if (!timestamp) return null;
+  const point = { timestamp };
+  for (const key of keys) {
+    const value = numeric(read(key));
+    if (validRilaValue(key, value)) point[key] = value;
+  }
+  if (point.pm10 != null || point.pm25 != null) {
+    // Preserve the original particle-only JSON shape for existing snapshots.
+    point.pm10 ??= null;
+    point.pm25 ??= null;
+  }
+  return keys.some((key) => point[key] != null) ? point : null;
 }
 
 export function parseAirQualityApi(rows) {
@@ -55,17 +67,19 @@ export function parseAirQualityApi(rows) {
   return rows.flatMap((row) => {
     const location = row?.location;
     if (!location || numeric(location.indoor) !== 0 || (location.country && location.country !== "BG")) return [];
-    const station = stationMetadata(row.sensor?.id, numeric(location.latitude), numeric(location.longitude), row.sensor?.sensor_type?.name);
-    const values = new Map((Array.isArray(row.sensordatavalues) ? row.sensordatavalues : []).map((value) => [value.value_type, value.value]));
-    const point = { timestamp: measurementTimestamp(row.timestamp), pm10: concentration(values.get("P1")), pm25: concentration(values.get("P2")) };
-    return station && point.timestamp && (point.pm10 !== null || point.pm25 !== null) ? [{ ...station, points: [point] }] : [];
+    const station = stationMetadata(row.sensor?.id, numeric(location.latitude), numeric(location.longitude), row.sensor?.sensor_type?.name, location.id);
+    if (!station) return [];
+    const values = new Map((Array.isArray(row.sensordatavalues) ? row.sensordatavalues : []).map((value) => [value?.value_type, value?.value]));
+    const point = measurement(row.timestamp, (key) => values.get(fields[key]));
+    return point ? [{ ...station, points: [point] }] : [];
   });
 }
 
 export function parseAirQualityArchive(csv, expectedStation) {
   const lines = String(csv).replace(/^\uFEFF/, "").trim().split(/\r?\n/);
   const columns = lines.shift()?.split(";") ?? [];
-  if (!["sensor_id", "lat", "lon", "timestamp", "P1", "P2"].every((column) => columns.includes(column))) throw new Error("Sensor.Community: érvénytelen archív CSV");
+  if (!["sensor_id", "lat", "lon", "timestamp"].every((key) => columns.includes(key))
+    || !Object.values(fields).some((field) => columns.includes(field))) throw new Error("Sensor.Community: érvénytelen archív CSV");
   const index = Object.fromEntries(columns.map((column, position) => [column, position]));
   const points = [];
   for (const line of lines) {
@@ -73,14 +87,36 @@ export function parseAirQualityArchive(csv, expectedStation) {
     if (values[index.sensor_id] !== String(expectedStation.id)) continue;
     const latitude = numeric(values[index.lat]);
     const longitude = numeric(values[index.lon]);
-    // A relocated sensor must not put its older, distant samples on this map.
-    if (!inRegion(latitude, longitude) || Math.abs(latitude - expectedStation.latitude) > 0.01 || Math.abs(longitude - expectedStation.longitude) > 0.01) continue;
-    const timestamp = measurementTimestamp(values[index.timestamp]);
-    const pm10 = concentration(values[index.P1]);
-    const pm25 = concentration(values[index.P2]);
-    if (timestamp && (pm10 !== null || pm25 !== null)) points.push({ timestamp, pm10, pm25 });
+    if (!inRegion(latitude, longitude) || moved(expectedStation, latitude, longitude)) continue;
+    const point = measurement(values[index.timestamp], (key) => values[index[fields[key]]]);
+    if (point) points.push(point);
   }
   return { ...expectedStation, points };
+}
+
+function moved(station, latitude, longitude) {
+  return Math.abs(latitude - station.latitude) > 0.01 || Math.abs(longitude - station.longitude) > 0.01;
+}
+
+// Never give a retained reading a newer timestamp if only its companion
+// metric was present in the later report. The normal case is one row per slot.
+function recordSample(samples, bucket, point) {
+  const existing = samples.get(bucket);
+  if (!existing) { samples.set(bucket, [point]); return; }
+  const retained = [];
+  for (const row of existing) {
+    for (const key of keys) {
+      if (row[key] == null) continue;
+      if (row.timestamp === point.timestamp) point[key] ??= row[key];
+      else if (point[key] != null) {
+        if (row.timestamp < point.timestamp) delete row[key];
+        else delete point[key];
+      }
+    }
+    if (row.timestamp !== point.timestamp && keys.some((key) => row[key] != null)) retained.push(row);
+  }
+  if (keys.some((key) => point[key] != null)) retained.push(point);
+  samples.set(bucket, retained);
 }
 
 export function mergeAirQualityStations(collections, now = new Date()) {
@@ -89,29 +125,23 @@ export function mergeAirQualityStations(collections, now = new Date()) {
   const stations = new Map();
   for (const collection of collections) {
     for (const item of Array.isArray(collection) ? collection : []) {
-      const metadata = stationMetadata(item?.id, numeric(item?.latitude), numeric(item?.longitude), item?.sensorType);
+      const metadata = stationMetadata(item?.id, numeric(item?.latitude), numeric(item?.longitude), item?.sensorType, item?.locationId);
       if (!metadata) continue;
       const previous = stations.get(metadata.id);
-      const samples = previous?.samples ?? new Map();
-      for (const point of Array.isArray(item.points) ? item.points : []) {
-        const timestamp = measurementTimestamp(point?.timestamp);
-        const time = timestamp ? Date.parse(timestamp) : NaN;
-        const pm10 = concentration(point?.pm10);
-        const pm25 = concentration(point?.pm25);
-        if (!(time >= firstTime && time <= lastTime) || (pm10 === null && pm25 === null)) continue;
-        const bucket = Math.floor(time / sampleMs);
-        const existing = samples.get(bucket);
-        // Keep a real measurement, not an interpolation or invented bucket time.
-        // This also deduplicates timestamps across API, cache and archive.
-        if (!existing || timestamp > existing.timestamp) samples.set(bucket, { timestamp, pm10, pm25 });
-        else if (timestamp === existing.timestamp) samples.set(bucket, { timestamp, pm10: pm10 ?? existing.pm10, pm25: pm25 ?? existing.pm25 });
+      const samples = previous && !moved(previous, metadata.latitude, metadata.longitude) ? previous.samples : new Map();
+      for (const raw of Array.isArray(item.points) ? item.points : []) {
+        const point = measurement(raw?.timestamp, (key) => raw[key]);
+        if (!point) continue;
+        const time = Date.parse(point.timestamp);
+        if (time < firstTime || time > lastTime) continue;
+        recordSample(samples, Math.floor(time / sampleMs), point);
       }
-      stations.set(metadata.id, { ...metadata, samples });
+      if (samples.size) stations.set(metadata.id, { ...metadata, samples });
     }
   }
   return [...stations.values()].filter((station) => station.samples.size).map(({ samples, ...station }) => ({
     ...station,
-    points: [...samples.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp)),
+    points: [...samples.values()].flat().sort((a, b) => a.timestamp.localeCompare(b.timestamp)),
   })).sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
 }
 
@@ -124,14 +154,21 @@ async function request(fetchImpl, url, timeoutMs, format = "json") {
   return format === "json" ? response.json() : response.text();
 }
 
+export function serializeAirQuality(result) {
+  const { stations, ...metadata } = result;
+  const rows = JSON.stringify(stations);
+  if (rows.length < 4 * 1024 * 1024) return JSON.stringify(result);
+  return JSON.stringify({ ...metadata, stationsGzip: gzipSync(rows).toString("base64") });
+}
+
 async function readHistory(historyFile, historyUrl, fetchImpl, timeoutMs) {
   try {
-    const stored = JSON.parse(await readFile(historyFile, "utf8"));
+    const stored = await decodeRilaSnapshot(JSON.parse(await readFile(historyFile, "utf8")));
     if (Array.isArray(stored?.stations)) return stored;
   } catch { /* Recover from the previous published Pages deployment. */ }
   if (historyUrl) {
     try {
-      const stored = await request(fetchImpl, historyUrl, timeoutMs);
+      const stored = await decodeRilaSnapshot(await request(fetchImpl, historyUrl, timeoutMs));
       if (Array.isArray(stored?.stations)) return stored;
     } catch { /* The API can still provide current measurements. */ }
   }
@@ -144,8 +181,8 @@ function archiveTasks(stations, archiveChecks, now, initialDays) {
   for (let offset = 1; offset <= initialDays; offset += 1) {
     const day = new Date(midnight - offset * dayMs).toISOString().slice(0, 10);
     for (const station of stations) {
-      // Archive naming is known for the verified regional SDS011 monitors.
-      if (station.sensorType.toLowerCase() !== "sds011") continue;
+      if (!AIR_QUALITY_SOURCE.archiveTypes.includes(station.sensorType.toLowerCase())) continue;
+      if (now.getTime() - Date.parse(station.points.at(-1).timestamp) > initialDays * dayMs) continue;
       const key = `${station.id}/${day}`;
       const previous = archiveChecks[key];
       if (previous?.status === "ok") continue;
@@ -161,7 +198,7 @@ function archiveTasks(stations, archiveChecks, now, initialDays) {
 /**
  * Collect real outdoor observations with bounded, resumable archive backfill.
  * Returns {source, checkedAt, updatedAt, sourceName, sourceUrl, status, error,
- * stations:[{id,name,latitude,longitude,points:[{timestamp,pm10,pm25}]}], ...}.
+ * stations:[{id,name,latitude,longitude,points:[{timestamp,pm10?,pm25?,temperature?,humidity?}]}], ...}.
  * updatedAt is the last observation (null if none), never the collection time.
  * Optional paths/fetchImpl/limits allow isolated tests and first-time seeding.
  */
@@ -173,30 +210,35 @@ export async function fetchAirQuality(now = new Date(), options = {}) {
   const archiveBudgetMs = options.archiveBudgetMs ?? 45_000;
   const initialDays = Math.min(AIR_QUALITY_SOURCE.initialArchiveDays, Math.max(0, options.archiveDays ?? AIR_QUALITY_SOURCE.initialArchiveDays));
   const historyFile = options.historyFile ?? resolve(".data-history/air-quality.json");
-  const outputFile = options.outputFile ?? resolve("public/data/air-quality.json");
+  const outputFile = options.outputFile === null ? null : options.outputFile ?? resolve("public/data/air-quality.json");
   let history = await readHistory(historyFile, options.historyUrl ?? process.env.AIR_QUALITY_HISTORY_URL, fetchImpl, timeoutMs);
   // The checked-in initial public snapshot is a last resort on first deploy.
   // Prefer restored cache/published history, so a seed cannot truncate history.
-  if (!history.stations.length) history = await readHistory(outputFile, undefined, fetchImpl, timeoutMs);
+  if (!history.stations.length) history = await readHistory(outputFile ?? "public/data/air-quality.json", undefined, fetchImpl, timeoutMs);
   let current = [];
   let error = null;
   try {
     current = parseAirQualityApi(await request(fetchImpl, AIR_QUALITY_SOURCE.apiUrl, timeoutMs));
-    if (!current.length) error = "A forrás jelenleg nem ad használható kültéri szállópor-mérést a környékről.";
+    if (!current.length) error = "A forrás jelenleg nem ad használható kültéri mérést a környékről.";
   } catch (failure) {
     error = failure instanceof Error ? failure.message : "A mérési forrás nem érhető el.";
   }
   const knownStations = mergeAirQualityStations([history.stations, current], now);
   const retentionDate = new Date(now.getTime() - AIR_QUALITY_SOURCE.retentionDays * dayMs).toISOString().slice(0, 10);
   const archiveChecks = Object.fromEntries(Object.entries(history.collection?.archiveChecks ?? {}).filter(([key, value]) => key.split("/")[1] >= retentionDate && value && typeof value === "object"));
-  const tasks = archiveTasks(knownStations, archiveChecks, now, initialDays);
+  // Fill the default view early, but never let repeated failures starve
+  // untried files or issue a week's worth of requests on the first run.
+  const tasks = archiveTasks(knownStations, archiveChecks, now, initialDays)
+    .sort((a, b) => Number(!!archiveChecks[a.key]) - Number(!!archiveChecks[b.key])
+      || b.day.localeCompare(a.day) || Number(b.station.townId === "pastra") - Number(a.station.townId === "pastra"))
+    .slice(0, 24);
   const archived = [];
   const deadline = Date.now() + archiveBudgetMs;
   let cursor = 0;
   await Promise.all(Array.from({ length: Math.min(4, tasks.length) }, async () => {
     while (cursor < tasks.length && Date.now() < deadline) {
       const { key, day, station } = tasks[cursor++];
-      const url = `${AIR_QUALITY_SOURCE.archiveUrl}${day}/${day}_sds011_sensor_${station.id}.csv`;
+      const url = `${AIR_QUALITY_SOURCE.archiveUrl}${day}/${day}_${station.sensorType.toLowerCase()}_sensor_${station.id}.csv`;
       try {
         const csv = await request(fetchImpl, url, Math.max(1, Math.min(timeoutMs, deadline - Date.now())), "csv");
         const parsed = parseAirQualityArchive(csv, station);
@@ -207,7 +249,7 @@ export async function fetchAirQuality(now = new Date(), options = {}) {
       }
     }
   }));
-  const stations = mergeAirQualityStations([history.stations, archived, current], now);
+  const stations = archived.length ? mergeAirQualityStations([knownStations, archived, current], now) : knownStations;
   const firstTimes = stations.map((station) => station.points[0].timestamp).sort();
   const lastTimes = stations.map((station) => station.points.at(-1).timestamp).sort();
   const updatedAt = lastTimes.at(-1) ?? null;
@@ -221,7 +263,7 @@ export async function fetchAirQuality(now = new Date(), options = {}) {
     archiveUrl: AIR_QUALITY_SOURCE.archiveUrl,
     status: !stations.length ? "unavailable" : error || !fresh ? "stale" : "ok",
     error,
-    units: "µg/m³",
+    units: { pm25: "µg/m³", pm10: "µg/m³", temperature: "°C", humidity: "%" },
     samplingIntervalMinutes: AIR_QUALITY_SOURCE.samplingIntervalMinutes,
     stations,
     coverage: {
@@ -233,8 +275,11 @@ export async function fetchAirQuality(now = new Date(), options = {}) {
     },
     collection: { archiveChecks },
   };
-  await Promise.all([mkdir(dirname(historyFile), { recursive: true }), mkdir(dirname(outputFile), { recursive: true })]);
-  const serialized = `${JSON.stringify(result)}\n`;
-  await Promise.all([writeFile(historyFile, serialized, "utf8"), writeFile(outputFile, serialized, "utf8")]);
+  const serialized = `${serializeAirQuality(result)}\n`;
+  await Promise.all([historyFile, outputFile].map(async (file) => {
+    if (!file) return;
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, serialized, "utf8");
+  }));
   return result;
 }

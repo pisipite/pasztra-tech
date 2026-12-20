@@ -1,7 +1,9 @@
 export interface AirQualityPoint {
   timestamp: string;
-  pm10: number | null;
-  pm25: number | null;
+  pm10?: number | null;
+  pm25?: number | null;
+  temperature?: number | null;
+  humidity?: number | null;
 }
 
 export interface AirQualityStation {
@@ -10,6 +12,8 @@ export interface AirQualityStation {
   latitude: number;
   longitude: number;
   sourceUrl?: string;
+  sensorType?: string;
+  locationId?: string;
   points: AirQualityPoint[];
 }
 
@@ -24,4 +28,4 @@ export interface AirQualityData {
   stations: AirQualityStation[];
 }
 
-export type Pollutant = "pm25" | "pm10";
+export type AirMetric = "pm25" | "pm10" | "temperature" | "humidity";

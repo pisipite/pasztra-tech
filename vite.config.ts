@@ -1,8 +1,10 @@
 import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { fetchAirQuality } from "./scripts/air-quality.mjs";
 
 const runCollector = promisify(execFile);
 const transportCollectorPath = fileURLToPath(new URL("./scripts/transport-collect.mjs", import.meta.url));
@@ -18,6 +20,35 @@ function collectPersonalSensor() {
 export default defineConfig({
   base: "./",
   plugins: [react(), {
+    name: "local-rila",
+    apply: "serve",
+    configureServer(server) {
+      // Serve a local snapshot without modifying the checked-in, PM-only seed.
+      const historyFile = ".data-history/rila-local.json";
+      let refresh: Promise<unknown> | undefined;
+      const update = () => {
+        refresh ??= fetchAirQuality(new Date(), {
+          historyFile, outputFile: null, historyUrl: "", archiveBudgetMs: 15_000,
+        }).finally(() => { refresh = undefined; });
+        return refresh;
+      };
+      server.middlewares.use("/__rila", async (request, response, next) => {
+        if (request.method !== "GET") return next();
+        try {
+          const cached = await readFile(historyFile, "utf8").catch(() => "");
+          const snapshot = cached && JSON.parse(cached);
+          const fresh = snapshot && Date.now() - Date.parse(snapshot.checkedAt) < 5 * 60_000;
+          if (!fresh && cached) {
+            void update().catch((error) => server.config.logger.warn(String(error)));
+          }
+          const data = cached || JSON.stringify(await update());
+          response.setHeader("Content-Type", "application/json; charset=utf-8");
+          response.setHeader("Cache-Control", "no-store");
+          response.end(data);
+        } catch (error) { next(error); }
+      });
+    },
+  }, {
     name: "local-transport-refresh",
     apply: "serve",
     configureServer(server) {

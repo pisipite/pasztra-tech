@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { fetchAirQuality, measurementTimestamp, mergeAirQualityStations, parseAirQualityApi, parseAirQualityArchive } from "../scripts/air-quality.mjs";
+import { fetchAirQuality, measurementTimestamp, mergeAirQualityStations, parseAirQualityApi, parseAirQualityArchive, serializeAirQuality } from "../scripts/air-quality.mjs";
+import { decodeRilaSnapshot } from "../shared/rila.mjs";
 
 const now = new Date("2026-10-02T12:00:00Z");
 const raw = (overrides = {}) => ({
@@ -14,6 +15,19 @@ const raw = (overrides = {}) => ({
   ...overrides,
 });
 const station = parseAirQualityApi([raw()])[0];
+
+test("small and compressed histories both preserve readings and metadata", async () => {
+  const small = { checkedAt: now.toISOString(), stations: [station] };
+  assert.deepEqual(await decodeRilaSnapshot(JSON.parse(serializeAirQuality(small))), small);
+  const large = { ...small, stations: [{ ...station, points: Array(70_000).fill(station.points[0]) }] };
+  const compressed = JSON.parse(serializeAirQuality(large));
+  assert.equal(compressed.checkedAt, small.checkedAt);
+  assert.equal(typeof compressed.stationsGzip, "string");
+  const restored = await decodeRilaSnapshot(compressed);
+  assert.equal(restored.stations[0].points.length, 70_000);
+  assert.deepEqual(restored.stations[0].points.at(-1), station.points[0]);
+});
+
 const csv = "sensor_id;sensor_type;location;lat;lon;timestamp;P1;durP1;ratioP1;P2;durP2;ratioP2\n43449;SDS011;29041;42.266;23.110;2026-10-01T00:01:31;3.28;;;2.60;;\n";
 
 async function isolatedOptions(t, extra = {}) {
@@ -29,17 +43,46 @@ test("UTC timestamps preserve the actual observation time", () => {
   assert.equal(measurementTimestamp(null), null);
 });
 
-test("API uses outdoor regional P1/PM10 and P2/PM2.5 measurements only", () => {
+test("API keeps outdoor regional P1/PM10 and P2/PM2.5, not pressure-only reports", () => {
   const parsed = parseAirQualityApi([
     raw(),
     raw({ location: { ...raw().location, indoor: 1 } }),
     raw({ location: { ...raw().location, latitude: "43" } }),
-    raw({ sensordatavalues: [{ value_type: "temperature", value: "18" }] }),
+    raw({ sensordatavalues: [{ value_type: "pressure", value: "92000" }] }),
   ]);
   assert.equal(parsed.length, 1);
   assert.equal(parsed[0].id, "43449");
   assert.equal(parsed[0].townId, "dupnitsa");
   assert.deepEqual(parsed[0].points, [{ timestamp: "2026-10-02T11:59:01.000Z", pm10: 3.28, pm25: 2.6 }]);
+});
+
+test("outdoor weather sensors are discovered by coordinates, not fixed IDs or a PM reading", () => {
+  const location = { ...raw().location, id: 95128, latitude: "42.128", longitude: "23.224" };
+  const sensor = { id: 101312, sensor_type: { name: "BME280" } };
+  const weather = (temp, rh) => raw({ location, sensor, sensordatavalues: [
+    { value_type: "temperature", value: temp }, { value_type: "humidity", value: rh },
+  ] });
+  const rows = parseAirQualityApi([weather("-3.5", "90.1"), weather("0", ""), weather("-143.02", 74),
+    weather(null, -1), weather(false, "101"), { ...weather(15, 60), location: { ...location, indoor: 1 } }]);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].townId, "pastra");
+  assert.equal(rows[0].locationId, "95128");
+  assert.equal(rows[0].points[0].temperature, -3.5);
+  assert.equal(rows[0].points[0].humidity, 90.1);
+  assert.equal(rows[1].points[0].temperature, 0);
+  assert.equal(rows[1].points[0].humidity, undefined);
+  assert.equal(rows[2].points[0].temperature, undefined);
+  assert.equal(rows[2].points[0].humidity, 74);
+});
+
+test("partial climate readings in the same slot retain their own last real times", () => {
+  const readings = [
+    { timestamp: "2026-10-02T11:42:00.000Z", temperature: -1, humidity: 68 },
+    { timestamp: "2026-10-02T11:46:00.000Z", temperature: 0 },
+  ];
+  const merged = mergeAirQualityStations([[{ ...station, points: readings }]], now);
+  assert.deepEqual(merged[0].points, [{ timestamp: readings[0].timestamp, humidity: 68 }, readings[1]]);
+  assert.deepEqual(mergeAirQualityStations([merged, merged], now), merged);
 });
 
 test("missing, invalid and negative particle values stay missing, while zero is valid", () => {
@@ -68,6 +111,28 @@ test("archive CSV rejects foreign sensors and distant historical locations", () 
   const parsed = parseAirQualityArchive(mixed, station);
   assert.deepEqual(parsed.points, [{ timestamp: "2026-10-01T00:01:31.000Z", pm10: 3.28, pm25: 2.6 }]);
   assert.throws(() => parseAirQualityArchive("<!doctype html>", station));
+});
+
+test("Pasztra's BME280 archive supplies climate history without a particle channel", async (t) => {
+  const weather = raw({
+    sensor: { id: 101312, sensor_type: { name: "BME280" } },
+    location: { ...raw().location, id: 95128, latitude: "42.128", longitude: "23.224" },
+    sensordatavalues: [{ value_type: "temperature", value: "0" }, { value_type: "humidity", value: "78" }],
+  });
+  let archiveUrl;
+  const options = await isolatedOptions(t, { archiveDays: 1, fetchImpl: async (url) => {
+    if (!url.includes("archive.sensor.community")) return Response.json([weather]);
+    archiveUrl = url;
+    return new Response("sensor_id;sensor_type;location;lat;lon;timestamp;pressure;altitude;pressure_sealevel;temperature;humidity\n"
+      + "101312;BME280;95128;42.128;23.224;2026-10-01T00:02:14;93153.84;;;0.75;69.88\n");
+  } });
+  const result = await fetchAirQuality(now, options);
+  assert.match(archiveUrl, /2026-10-01_bme280_sensor_101312\.csv$/);
+  assert.equal(result.stations[0].locationId, "95128");
+  assert.deepEqual(result.stations[0].points, [
+    { timestamp: "2026-10-01T00:02:14.000Z", temperature: 0.75, humidity: 69.88 },
+    { timestamp: "2026-10-02T11:59:01.000Z", temperature: 0, humidity: 78 },
+  ]);
 });
 
 test("an API outage publishes retained measurements with stale status and original update time", async (t) => {

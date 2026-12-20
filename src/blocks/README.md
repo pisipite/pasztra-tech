@@ -9,7 +9,7 @@ helyi segédfüggvényeit és mintaadatait ugyanabban a mappában kell tartani.
 | `#energiamix` | `bulgaria-energy/` | Országos energiamix és erőműtérkép |
 | `#hirek` | `news/` | Bolgár energiahírek, szűrők és kártyák |
 | `#elojelzes` | `forecast/` | Napelemes termelési előrejelzés |
-| `#szallo-por` | `air-quality/` | Rila környéki PM2,5/PM10 mérések, térkép és időszűrő |
+| `#szallo-por` | `air-quality/` | Rila és környéke: PM2,5, PM10, hőmérséklet, páratartalom, mérőhelyek és idősorok |
 | `#kozlekedes` | `transport/` | Délnyugat-Bulgária közlekedési térképe és adatforrás-állapota |
 | `#fogyasztasi-proba` | `planner/` | Interaktív fogyasztástervező |
 | `#napallas` | `sun-position/` | Napállás és horizont |
