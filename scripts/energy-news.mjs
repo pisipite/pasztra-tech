@@ -1,16 +1,12 @@
 import { ERM_ZAPAD_SOURCE, NEWS_FEEDS } from "./data-sources/news-sources.mjs";
 import { dateKey, parseLocalDateTime } from "../shared/timeZone.mjs";
-
-const solarPattern = /фотоволта|солар|слънчев(?:а|и|ата|ите)?\s+(?:енерг|панел|централ)|photovolta|solar/i;
-const renewablePattern = /възобнов|\bВЕИ\b|зелена\s+енерг|вятър|ветро|водноелектр|хидроенерг|батери|съхранение\s+на\s+енерг|renewable/i;
-const energyPattern = /енерги|електроенерг|електропренос|електроразпредел|\bЕСО\b|\bКЕВР\b|атомн|ядрен|\bАЕЦ\b|\bТЕЦ\b|въглищ|ток(?:а|ът)?\b|electricity|power grid/i;
-const bulgariaPattern = /българ|\bЕСО\b|\bКЕВР\b|козлодуй|марица|софия|пловдив|варна|бургас|стара\s+загора|румъния[^.]{0,80}българ/i;
+import { newsLocation } from "./data-sources/news-locations.mjs";
 
 function decodeXml(value = "") {
   return value
     .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
-    .replace(/&#(\d+);/g, (_match, code) => String.fromCodePoint(Number(code)))
-    .replace(/&#x([\da-f]+);/gi, (_match, code) => String.fromCodePoint(Number.parseInt(code, 16)))
+    .replace(/&#(\d+);/g, (_match, code) => String.fromCodePoint(Number(code) <= 0x10ffff ? Number(code) : 0xfffd))
+    .replace(/&#x([\da-f]+);/gi, (_match, code) => String.fromCodePoint(Number.parseInt(code, 16) <= 0x10ffff ? Number.parseInt(code, 16) : 0xfffd))
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")
     .replace(/&quot;/gi, '"')
@@ -37,11 +33,18 @@ function firstTag(block, names) {
 }
 
 function itemLink(block, baseUrl) {
-  const atomLink = block.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*\/?\s*>/i)?.[1];
-  const value = decodeXml(atomLink || firstTag(block, ["link", "guid"]));
+  const alternate = [...block.matchAll(/<link\b[^>]*href=["']([^"']+)["'][^>]*>/gi)]
+    .find(([tag]) => !/\brel=["'](?!alternate)/i.test(tag));
+  const value = alternate ? decodeXml(alternate[1]) : firstTag(block, ["link", "guid"]);
   if (!value) return "";
   try {
-    return new URL(value, baseUrl).href;
+    const url = new URL(value, baseUrl);
+    if (!["http:", "https:"].includes(url.protocol)) return "";
+    for (const key of [...url.searchParams.keys()]) {
+      if (/^(utm_|fbclid$|gclid$)/i.test(key)) url.searchParams.delete(key);
+    }
+    url.hash = "";
+    return url.href;
   } catch {
     return "";
   }
@@ -55,19 +58,6 @@ function trimSummary(value, maxLength = 260) {
   return `${clipped.slice(0, boundary > maxLength * .62 ? boundary : maxLength).trim()}…`;
 }
 
-function categoryFor(text) {
-  if (solarPattern.test(text)) return "solar";
-  if (renewablePattern.test(text)) return "renewables";
-  return "energy";
-}
-
-function importanceFor(text, category) {
-  let score = category === "solar" ? 4 : category === "renewables" ? 1 : 0;
-  if (/електроразпредел|мреж|прекъсван|авари|цена|тариф|битов|домакин|батери|съхранение/i.test(text)) score += 2;
-  if (bulgariaPattern.test(text)) score += 2;
-  return score;
-}
-
 function stableId(sourceId, link, title) {
   const input = `${sourceId}|${link}|${title}`;
   let hash = 2166136261;
@@ -78,20 +68,24 @@ function stableId(sourceId, link, title) {
   return `${sourceId}-${(hash >>> 0).toString(36)}`;
 }
 
-export function parseNewsFeed(xml, source) {
-  const blocks = [...xml.matchAll(/<(?:item|entry)\b[^>]*>([\s\S]*?)<\/(?:item|entry)>/gi)].map((match) => match[1]);
-  return blocks.flatMap((block) => {
+function feedContents(xml, source) {
+  const items = [];
+  let latest = 0;
+  let entries = 0;
+  for (const [, block] of xml.matchAll(/<(?:item|entry)\b[^>]*>([\s\S]*?)<\/(?:item|entry)>/gi)) {
     const title = firstTag(block, ["title"]);
     const link = itemLink(block, source.homeUrl);
-    const rawSummary = firstTag(block, ["content:encoded", "description", "summary", "content"]);
-    const summary = trimSummary(rawSummary);
-    const text = `${title} ${summary}`;
-    const publishedRaw = firstTag(block, ["pubDate", "published", "updated", "dc:date"]);
-    const publishedAt = parseLocalDateTime(publishedRaw);
-    if (!title || !link || !Number.isFinite(publishedAt.getTime()) || !energyPattern.test(text)) return [];
-    const category = categoryFor(text);
-    const importance = importanceFor(text, category);
-    return [{
+    const publishedAt = parseLocalDateTime(firstTag(block, ["pubDate", "published", "updated", "dc:date"]));
+    if (!title || !link || !Number.isFinite(publishedAt.getTime())) continue;
+    entries++;
+    latest = Math.max(latest, publishedAt.getTime());
+    const summary = firstTag(block, ["description", "summary", "content:encoded", "content"])
+      .replace(/(?:The post|Публикацията|Записът) .*(?:appeared first on|публикувана първо|за първи път в).*/i, "").trim();
+    const categories = [...block.matchAll(/<category\b[^>]*>([\s\S]*?)<\/category>/gi)]
+      .map(([, category]) => cleanText(category)).join(" ");
+    const location = newsLocation(title, summary, categories);
+    if (!location) continue;
+    items.push({
       id: stableId(source.id, link, title),
       sourceId: source.id,
       sourceName: source.name,
@@ -99,70 +93,36 @@ export function parseNewsFeed(xml, source) {
       url: link,
       publishedAt: publishedAt.toISOString(),
       title,
-      summary: summary || title,
-      category,
-      important: importance >= 4,
-      importance,
+      summary: trimSummary(summary) || title,
+      ...location,
       kind: "news",
       language: "bg",
-    }];
-  });
+    });
+  }
+  return { items, latest, entries };
 }
 
-export function parseEconomicCategory(html, source) {
-  const blocks = [...html.matchAll(/<article\b[^>]*>([\s\S]*?)<\/article>/gi)].map((match) => match[1]);
-  return blocks.flatMap((block) => {
-    const titleLink = block.match(/<a\b([^>]*class=["'][^"']*article__title-href[^"']*["'][^>]*)>([\s\S]*?)<\/a>/i);
-    const href = titleLink?.[1].match(/href=["']([^"']+)["']/i)?.[1];
-    const title = cleanText(titleLink?.[2] ?? titleLink?.[1].match(/title=["']([^"']+)["']/i)?.[1] ?? "");
-    const date = block.match(/<time\b[^>]*datetime=["']([^"']+)["']/i)?.[1];
-    const summary = trimSummary(block.match(/<p\b[^>]*class=["'][^"']*article__short-text[^"']*["'][^>]*>([\s\S]*?)<\/p>/i)?.[1] ?? "");
-    if (!title || !href || !date) return [];
-    const publishedAt = parseLocalDateTime(date);
-    if (!Number.isFinite(publishedAt.getTime())) return [];
-    const url = new URL(decodeXml(href), source.homeUrl).href;
-    const text = `${title} ${summary}`;
-    if (!energyPattern.test(text)) return [];
-    const category = categoryFor(text);
-    const importance = importanceFor(text, category);
-    return [{
-      id: stableId(source.id, url, title),
-      sourceId: source.id,
-      sourceName: source.name,
-      sourceUrl: source.homeUrl,
-      url,
-      publishedAt: publishedAt.toISOString(),
-      title,
-      summary: summary || title,
-      category,
-      important: importance >= 4,
-      importance,
-      kind: "news",
-      language: "bg",
-    }];
-  });
+export function parseNewsFeed(xml, source) {
+  return feedContents(xml, source).items;
 }
 
-async function fetchText(url, options = {}) {
-  const response = await fetch(url, {
+async function fetchText(fetcher, url, options = {}) {
+  const response = await fetcher(url, {
     ...options,
     headers: { "user-agent": "Pasztra-Tech-Napfeny/1.0 (+https://github.com/pisipite/pasztra-tech)", ...options.headers },
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
-  return response.text();
+  const bytes = await response.arrayBuffer();
+  const header = (response.headers.get("content-type") ?? "") + new TextDecoder().decode(bytes.slice(0, 170));
+  return new TextDecoder(/(?:windows-|cp)1251/i.test(header) ? "windows-1251" : "utf-8").decode(bytes);
 }
 
-async function fetchFeed(source) {
-  const xml = await fetchText(source.feedUrl, { headers: { accept: "application/rss+xml, application/xml, text/xml" } });
-  const rssItems = parseNewsFeed(xml, source);
-  if (!source.categoryUrl) return rssItems;
-  try {
-    const html = await fetchText(source.categoryUrl, { headers: { accept: "text/html" } });
-    return [...rssItems, ...parseEconomicCategory(html, source)];
-  } catch {
-    return rssItems;
-  }
+async function fetchFeed(source, fetcher) {
+  const xml = await fetchText(fetcher, source.feedUrl, { headers: { accept: "application/rss+xml, application/atom+xml, application/xml, text/xml" } });
+  const result = feedContents(xml, source);
+  if (!result.entries) throw new Error("Nincs olvasható RSS-bejegyzés.");
+  return result;
 }
 
 function outageQuery() {
@@ -173,23 +133,21 @@ function outageQuery() {
   return null;
 }
 
-async function fetchErmZapad(now) {
-  const query = outageQuery();
-  if (!query) return { items: [], configured: false, checkedAt: now.toISOString(), sourceUrl: ERM_ZAPAD_SOURCE.homeUrl };
-  const html = await fetchText(ERM_ZAPAD_SOURCE.queryUrl, {
+async function fetchErmZapad(now, fetcher, query) {
+  if (!query) return { items: [], configured: false };
+  const html = await fetchText(fetcher, ERM_ZAPAD_SOURCE.queryUrl, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(query),
   });
-  const text = cleanText(html).replace(/\b\d{12,16}\b/g, "••••");
+  const text = cleanText(html).replaceAll(query.pod ?? query.itn, "••••").replace(/\b\d{12,16}\b/g, "••••");
   const noOutage = /няма\s+планирани\s+прекъсвания/i.test(text);
   const hasOutage = !noOutage && /планирани\s+прекъсвания|прекъсване/i.test(text);
+  if (!hasOutage && !noOutage) throw new Error("Ismeretlen ERM-válasz.");
   return {
     configured: true,
-    checkedAt: now.toISOString(),
-    sourceUrl: ERM_ZAPAD_SOURCE.homeUrl,
     items: hasOutage ? [{
-      id: `erm-zapad-${dateKey(now)}`,
+      id: stableId(ERM_ZAPAD_SOURCE.id, dateKey(now), text),
       sourceId: ERM_ZAPAD_SOURCE.id,
       sourceName: ERM_ZAPAD_SOURCE.name,
       sourceUrl: ERM_ZAPAD_SOURCE.homeUrl,
@@ -197,65 +155,53 @@ async function fetchErmZapad(now) {
       publishedAt: now.toISOString(),
       title: "Tervezett áramszünet érintheti az otthont",
       summary: trimSummary(text, 300),
-      category: "energy",
-      important: true,
-      importance: 10,
+      areas: [],
+      places: [],
       kind: "outage",
       language: "bg",
     }] : [],
   };
 }
 
-export async function fetchEnergyNews(now = new Date()) {
-  const settled = await Promise.allSettled([...NEWS_FEEDS.map(fetchFeed), fetchErmZapad(now)]);
-  const feedResults = settled.slice(0, NEWS_FEEDS.length);
-  const outageResult = settled.at(-1);
-  const news = feedResults.flatMap((result) => result.status === "fulfilled" ? result.value : []);
-  const outage = outageResult?.status === "fulfilled"
-    ? outageResult.value
-    : { items: [], configured: Boolean(outageQuery()), checkedAt: now.toISOString(), sourceUrl: ERM_ZAPAD_SOURCE.homeUrl };
+export async function fetchEnergyNews(now = new Date(), { feeds = NEWS_FEEDS, fetcher = fetch, query = outageQuery() } = {}) {
+  const checkedAt = now.toISOString();
+  const results = await Promise.allSettled([...feeds.map((source) => fetchFeed(source, fetcher)), fetchErmZapad(now, fetcher, query)]);
+  const provider = results.pop();
+  const outage = provider.status === "fulfilled" ? provider.value : { items: [], configured: Boolean(query) };
+  const stories = results.flatMap((result) => result.status === "fulfilled" ? result.value.items : []);
   const seen = new Set();
-  const items = [...outage.items, ...news]
-    .sort((a, b) => b.importance - a.importance || Date.parse(b.publishedAt) - Date.parse(a.publishedAt))
+  const headlines = new Set();
+  const items = [...outage.items, ...stories]
+    .filter((item) => Date.parse(item.publishedAt) <= now.getTime())
+    .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt))
     .filter((item) => {
-      const key = item.url.replace(/[?#].*$/, "").toLowerCase() || item.title.toLowerCase();
-      if (seen.has(key)) return false;
-      seen.add(key);
+      const headline = [item.sourceId, dateKey(item.publishedAt), item.title.toLowerCase()].join("|");
+      if (seen.has(item.url) || headlines.has(headline)) return false;
+      seen.add(item.url);
+      headlines.add(headline);
       return true;
-    })
-    .slice(0, 30)
-    .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt));
-  const successfulFeeds = NEWS_FEEDS.filter((_source, index) => feedResults[index]?.status === "fulfilled");
-  if (!successfulFeeds.length && !outage.items.length) throw new Error("Egyik híradatforrás sem volt elérhető.");
+    });
+  const sources = feeds.map(({ id, name, scope, homeUrl, faviconUrl }, index) => {
+    const result = results[index];
+    const latest = result.status === "fulfilled" ? result.value.latest : null;
+    const staleAfter = (scope === "regional" ? 14 : 2) * 86_400_000;
+    return {
+      id, name, scope, url: homeUrl, faviconUrl, checkedAt,
+      status: !latest ? "offline" : now.getTime() - latest > staleAfter ? "stale" : "online",
+      latestAt: latest ? new Date(latest).toISOString() : undefined,
+      itemCount: items.filter((item) => item.sourceId === id).length,
+    };
+  });
+  sources.push({
+    id: ERM_ZAPAD_SOURCE.id, name: ERM_ZAPAD_SOURCE.name, scope: "provider",
+    url: ERM_ZAPAD_SOURCE.homeUrl, faviconUrl: ERM_ZAPAD_SOURCE.faviconUrl, checkedAt,
+    status: provider.status !== "fulfilled" ? "offline" : outage.configured ? "online" : "setup-required",
+    itemCount: outage.items.length,
+  });
   return {
-    source: "live",
-    updatedAt: now.toISOString(),
-    items,
-    sources: [
-      ...NEWS_FEEDS.map(({ id, name, homeUrl, faviconUrl }, index) => ({
-        id,
-        name,
-        url: homeUrl,
-        faviconUrl,
-        status: feedResults[index]?.status === "fulfilled" ? "online" : "offline",
-        checkedAt: now.toISOString(),
-        itemCount: items.filter((item) => item.sourceId === id).length,
-      })),
-      {
-        id: ERM_ZAPAD_SOURCE.id,
-        name: ERM_ZAPAD_SOURCE.name,
-        url: ERM_ZAPAD_SOURCE.homeUrl,
-        faviconUrl: ERM_ZAPAD_SOURCE.faviconUrl,
-        status: outageResult?.status !== "fulfilled" ? "offline" : outage.configured ? "online" : "setup-required",
-        checkedAt: outage.checkedAt,
-        itemCount: outage.items.length,
-      },
-    ],
+    source: "live", updatedAt: checkedAt, items, sources,
     outage: {
-      configured: outage.configured,
-      checkedAt: outage.checkedAt,
-      alert: outage.items.length > 0,
-      sourceUrl: outage.sourceUrl,
+      configured: outage.configured, checkedAt, alert: outage.items.length > 0, sourceUrl: ERM_ZAPAD_SOURCE.homeUrl,
     },
   };
 }

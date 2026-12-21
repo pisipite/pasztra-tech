@@ -120,7 +120,6 @@
 :root :is(.bulgaria-mix__credit, .bulgaria-mix__note, .bulgaria-mix__source-list span, .energy-news__foot) { font-size: 12px; line-height: 1.6; }
 :root .energy-news-controls { padding: 8px; border: 1px solid var(--surface-border); border-radius: 8px; background: var(--surface-inset); }
 :root .energy-news-controls button { min-height: 40px; border-radius: 5px; font: 700 12px/1.4 "Manrope", sans-serif; text-transform: none; letter-spacing: 0; }
-:root .energy-news-filter-help { font-size: 12px; line-height: 1.55; border-radius: 8px; }
 :root .energy-news-card { border: 1px solid var(--surface-border); border-radius: 9px; padding: 24px; box-shadow: none; transform: none; }
 :root .energy-news-card h3 { font: 700 clamp(18px, 1.6vw, 23px)/1.4 "Manrope", sans-serif; letter-spacing: -.02em; }
 :root .energy-news-card > p { font-size: 14px; line-height: 1.7; }
@@ -128,8 +127,6 @@
 :root .energy-news-card__labels span { border-radius: 4px; font-size: 11px; }
 :root .energy-news-card__link { font: 700 12px/1.5 "Manrope", sans-serif; text-transform: none; letter-spacing: 0; }
 :root .energy-news-card__translation-error { font-size: 12px; }
-:root .energy-news__status, :root .energy-news__status > span { color: var(--text-secondary); font: 500 12px/1.5 "Manrope", sans-serif; }
-:root .energy-news-source small { color: var(--text-secondary); font-size: 11px; line-height: 1.4; }
 :root .transport-popup strong { font: 700 16px/1.4 "Manrope", sans-serif; }
 
 /* Breakpoints follow available space, not a compressed desktop layout. */

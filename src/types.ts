@@ -122,14 +122,16 @@ export interface BulgariaEnergyMixData {
   };
 }
 
-export type EnergyNewsCategory = "solar" | "energy" | "renewables";
+export type NewsArea = "local" | "mountain" | "kyustendil" | "blagoevgrad";
 
 export interface EnergyNewsSource {
   id: string;
   name: string;
   url: string;
   faviconUrl: string;
-  status: "online" | "offline" | "setup-required";
+  scope: "national" | "regional" | "provider";
+  status: "online" | "offline" | "setup-required" | "stale";
+  latestAt?: string;
   checkedAt: string;
   itemCount: number;
 }
@@ -145,9 +147,8 @@ export interface EnergyNewsItem {
   summary: string;
   titleHu?: string;
   summaryHu?: string;
-  category: EnergyNewsCategory;
-  important: boolean;
-  importance?: number;
+  areas: NewsArea[];
+  places: string[];
   kind: "news" | "outage";
   language: "bg";
 }

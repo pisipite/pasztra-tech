@@ -3,7 +3,7 @@ import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
 import { addCalendarDays, addCalendarMonths, calendarDate, dateKey, dateParts, dateTimeFormatter, dayFraction, dayTicks, endOfDay, parseLocalDateTime, startOfDay } from "../shared/timeZone.mjs";
-import { parseEconomicCategory } from "../scripts/energy-news.mjs";
+import { parseNewsFeed } from "../scripts/energy-news.mjs";
 
 // Exercise the real frontend selectors/aggregators without a browser or build.
 const moduleUrls = {
@@ -124,10 +124,10 @@ test("climate daily and monthly buckets keep evening UTC samples in the next Bul
 });
 
 test("zone-less Bulgarian news uses the correct winter offset as well as the summer one", () => {
-  const source = { id: "economic", name: "Economic", homeUrl: "https://www.economic.bg/" };
+  const source = { id: "rila", name: "RilaNews", homeUrl: "https://rilanews.com/" };
   for (const [date, expected] of [["2026-01-15 12:30", "2026-01-15T10:30:00.000Z"], ["2026-08-15 12:30", "2026-08-15T09:30:00.000Z"]]) {
-    const html = `<article><a class="article__title-href" href="/solar">Соларна енергия</a><time datetime="${date}"></time></article>`;
-    assert.equal(parseEconomicCategory(html, source)[0].publishedAt, expected);
+    const xml = `<item><title>Ремонт в Пастра</title><link>/road</link><pubDate>${date}</pubDate></item>`;
+    assert.equal(parseNewsFeed(xml, source)[0].publishedAt, expected);
   }
 });
 

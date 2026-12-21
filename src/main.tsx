@@ -85,7 +85,7 @@ function App() {
   const { load: loadPersonalSensor } = personalSensor;
   const [data, setData] = useState(() => makeDemoData("today"));
   const [bulgariaMix, setBulgariaMix] = useState(makeDemoBulgariaEnergyMix);
-  const [energyNews, setEnergyNews] = useState(makeDemoEnergyNews);
+  const [energyNews, setEnergyNews] = useState(() => makeDemoEnergyNews(settings.live));
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [navigationOpen, setNavigationOpen] = useState(false);
   const activeSection = useActiveSection();
@@ -149,16 +149,18 @@ function App() {
   }, []);
 
   const loadEnergyNews = useCallback(async (currentSettings: DashboardSettings) => {
-    if (!currentSettings.live || !currentSettings.endpoint) {
+    const published = currentSettings.live && currentSettings.endpoint;
+    if (!published && !import.meta.env.DEV) {
       setEnergyNews(makeDemoEnergyNews());
       return;
     }
     try {
-      const next = await fetchFreshJson<EnergyNewsData>(dataFileUrl(currentSettings.endpoint, DATA_FILES.energyNews));
-      if (!Array.isArray(next.items) || !Array.isArray(next.sources)) throw new Error("Érvénytelen híradat.");
+      const url = published ? dataFileUrl(currentSettings.endpoint, DATA_FILES.energyNews) : new URL("/__regional-news", window.location.origin);
+      const next = await fetchFreshJson<EnergyNewsData>(url);
+      if (!Array.isArray(next.items) || !next.sources?.some((source) => source.scope === "national")) throw new Error("Érvénytelen híradat.");
       setEnergyNews(next);
     } catch {
-      // Keep the last known news while one or more source feeds are unavailable.
+      setEnergyNews((current) => current.source === "live" ? current : makeDemoEnergyNews(true));
     }
   }, []);
 

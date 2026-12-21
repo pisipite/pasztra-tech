@@ -1151,7 +1151,7 @@ const [sungrow, govee, forecast, bulgariaMix, energyNews, airQuality, personalSe
   goveeTask,
   optionalSource("Előrejelzés", getSolarForecast),
   optionalSource("Bulgária energiamix", getBulgariaEnergyMix),
-  optionalSource("Bolgár energiahírek", async () => addHungarianNewsTranslations(await fetchEnergyNews(now), { previousItems: previousNews?.items, requestedUrl: "" })),
+  optionalSource("Környékbeli hírek", async () => addHungarianNewsTranslations(await fetchEnergyNews(now), { previousItems: previousNews?.items, requestedUrl: "" })),
   optionalSource("Rila és környéke", () => fetchAirQuality(now)),
   optionalSource("Saját szenzor", () => fetchPersonalSensor(now, { goveeSnapshot, batteryTemperatureChart })),
 ]);
@@ -1162,7 +1162,8 @@ const warnings = [
     message: "A hálózat vagy az akkumulátor részletes adatai nem érkeztek meg; a hiányzó értékeket nem becsüljük meg.",
   }] : []),
   ...(!bulgariaMix || bulgariaMix.stale ? [sourceWarning("Bulgária", previousMix?.updatedAt)] : []),
-  ...(!energyNews ? [sourceWarning("Hírek", previousNews?.updatedAt)] : []),
+  ...(!energyNews?.sources.some((source) => source.scope !== "provider" && source.status === "online")
+    ? [sourceWarning("Hírek", previousNews?.updatedAt)] : []),
   ...(!airQuality ? [sourceWarning("Rila és környéke", (await readPublished("air-quality"))?.updatedAt)] : []),
 ];
 for (const range of ["today", "7d", "30d", "year"]) {

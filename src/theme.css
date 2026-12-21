@@ -220,11 +220,8 @@
 
 /* News controls retain the same chart/card contrast. */
 [data-theme="dark"] .energy-news-card { color: var(--dark-text); border-color: var(--dark-border); background: var(--dark-raised); }
-[data-theme="dark"] .energy-news-card.is-lead { background: #0b3037; }
 [data-theme="dark"] :is(.energy-news-card__meta, .energy-news-card > p, .energy-news-source small, .energy-news__foot, .energy-news-empty) { color: var(--dark-muted); }
 [data-theme="dark"] :is(.energy-news-card__link, .energy-news-card__translate, .energy-news__foot a, .energy-news-empty strong) { color: var(--poster-yellow); }
-[data-theme="dark"] .energy-news-card.category-solar .energy-news-card__labels span { color: var(--poster-yellow); }
-[data-theme="dark"] .energy-news-card.category-renewables .energy-news-card__labels span { color: #a4d9a0; }
 [data-theme="dark"] .energy-news-outage { color: var(--dark-text); }
 [data-theme="dark"] .energy-news-outage span { color: var(--dark-muted); }
 [data-theme="dark"] .settings { color: var(--dark-text); background: var(--dark-panel); }

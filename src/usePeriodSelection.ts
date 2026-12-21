@@ -10,11 +10,11 @@ type Selection = {
   customEnd: string;
 };
 
-export function usePeriodSelection() {
+export function usePeriodSelection(initialPeriod: PeriodKey = "day") {
   const [selection, setSelection] = useState<Selection>(() => {
     const now = new Date();
     return {
-      period: "day",
+      period: initialPeriod,
       anchor: now,
       customStart: dateInputValue(addCalendarDays(now, -6)),
       customEnd: dateInputValue(now),

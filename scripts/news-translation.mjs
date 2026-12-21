@@ -6,7 +6,8 @@ const newsHistoryDays = 370;
 const maximumNewsItems = 500;
 
 function articleKey(item) {
-  return item.url.replace(/[?#].*$/, "").toLowerCase();
+  // Query parameters can identify distinct articles (e.g. WordPress ?p=).
+  return item.url.split("#")[0];
 }
 
 async function previousNews(historyUrl, fetcher) {
@@ -22,18 +23,21 @@ async function previousNews(historyUrl, fetcher) {
 }
 
 function mergeNewsHistory(data, previousItems) {
+  const press = new Set(data.sources.filter((source) => source.scope !== "provider").map((source) => source.id));
+  // Only keep geographically classified articles. Never import legacy
+  // energy stories or yesterday's ERM notice into today's feed.
+  const archived = previousItems.filter((item) => item.kind === "news" && item.areas?.length && press.has(item.sourceId));
   const freshKeys = new Set(data.items.map(articleKey));
-  const previousByKey = new Map(previousItems.map((item) => [articleKey(item), item]));
+  const previousByKey = new Map(previousItems.filter((item) => item.url).map((item) => [articleKey(item), item]));
   const freshItems = data.items.map((item) => {
     const previous = previousByKey.get(articleKey(item));
-    return previous?.titleHu && previous.summaryHu
+    return previous?.titleHu && previous.summaryHu && previous.title === item.title && previous.summary === item.summary
       ? { ...item, titleHu: previous.titleHu, summaryHu: previous.summaryHu }
       : item;
   });
   const cutoff = new Date(data.updatedAt).getTime() - newsHistoryDays * 86_400_000;
-  const archivedItems = previousItems.filter((item) => (
-    item.kind !== "outage"
-    && !freshKeys.has(articleKey(item))
+  const archivedItems = archived.filter((item) => (
+    !freshKeys.has(articleKey(item))
     && Number.isFinite(Date.parse(item.publishedAt))
     && Date.parse(item.publishedAt) >= cutoff
   ));

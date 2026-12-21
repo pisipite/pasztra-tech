@@ -1,57 +1,29 @@
-// Adding or replacing a press source should normally require only one entry.
-// `categoryUrl` is an optional HTML fallback for sources whose RSS feed is too
-// short. The parser lives in energy-news.mjs and the public JSON stays stable.
+// The list, selection criteria and unavailable channels are documented in README.md.
+function feed(scope, id, name, feedUrl, homeUrl = new URL("/", feedUrl).href) {
+  return { scope, id, name, feedUrl, homeUrl, faviconUrl: new URL("/favicon.ico", homeUrl).href };
+}
+
 export const NEWS_FEEDS = Object.freeze([
-  {
-    id: "economic",
-    name: "Economic.bg",
-    feedUrl: "https://www.economic.bg/rss/all.xml",
-    categoryUrl: "https://www.economic.bg/bg/a/category/energetika",
-    homeUrl: "https://www.economic.bg/",
-    faviconUrl: "https://www.economic.bg/favicon.ico",
-  },
-  {
-    id: "3e-news",
-    name: "3eNews",
-    feedUrl: "https://www.3e-news.net/rss/all.xml",
-    homeUrl: "https://www.3e-news.net/",
-    faviconUrl: "https://www.3e-news.net/favicon.ico",
-  },
-  {
-    id: "energynews",
-    name: "EnergyNews.bg",
-    feedUrl: "https://energynews.bg/feed/",
-    homeUrl: "https://energynews.bg/",
-    faviconUrl: "https://energynews.bg/wp-content/uploads/2026/08/cropped-energynews-site-icon-512x512-1-32x32.jpg",
-  },
-  {
-    id: "energymedia",
-    name: "EnergyMedia",
-    feedUrl: "https://energymedia.info/feed/",
-    homeUrl: "https://energymedia.info/",
-    faviconUrl: "https://energymedia.info/favicon.ico",
-  },
-  {
-    id: "capital",
-    name: "Capital.bg",
-    feedUrl: "https://www.capital.bg/rss/",
-    homeUrl: "https://www.capital.bg/",
-    faviconUrl: "https://www.capital.bg/favicon.ico",
-  },
-  {
-    id: "dnevnik",
-    name: "Dnevnik.bg",
-    feedUrl: "https://www.dnevnik.bg/rss/",
-    homeUrl: "https://www.dnevnik.bg/",
-    faviconUrl: "https://www.dnevnik.bg/favicon.ico",
-  },
-  {
-    id: "mediapool",
-    name: "Mediapool.bg",
-    feedUrl: "https://www.mediapool.bg/rss",
-    homeUrl: "https://www.mediapool.bg/",
-    faviconUrl: "https://www.mediapool.bg/favicon.ico",
-  },
+  feed("national", "fakti", "Fakti.bg", "https://fakti.bg/feed"),
+  feed("national", "dnes", "Dnes.bg", "https://www.dnes.bg/rss/c/1-bulgaria"),
+  feed("national", "nova", "NOVA", "https://nova.bg/rss/latest"),
+  feed("national", "24chasa", "24 часа", "https://www.24chasa.bg/rss"),
+  feed("national", "bnt", "БНТ", "https://bntnews.bg/bg/rss/news.xml"),
+  feed("national", "vesti", "Vesti.bg", "https://www.vesti.bg/rss"),
+  feed("national", "offnews", "OFFNews", "https://feed.offnews.bg/rss/all", "https://offnews.bg/"),
+  feed("national", "dnevnik", "Дневник", "https://www.dnevnik.bg/rss/"),
+  feed("national", "dir", "Dir.bg", "https://dir.bg/feeds/rss"),
+  feed("national", "focus", "Фокус", "https://www.focus-news.net/rss.php"),
+  feed("national", "mediapool", "Mediapool", "https://www.mediapool.bg/feed/"),
+  feed("national", "capital", "Capital", "https://www.capital.bg/rss/"),
+
+  feed("regional", "rila", "RilaNews", "https://rilanews.com/feed/"),
+  feed("regional", "kocherinovo", "Кочериново News", "https://kocherinovonews.com/feed/"),
+  feed("regional", "kiustendil", "Кюстендил", "https://kiustendil.com/feed/"),
+  feed("regional", "iug", "Юг News", "https://www.iug-news.bg/?feed=rss2"),
+  feed("regional", "infomreja", "Инфомрежа", "https://infomreja.bg/feed"),
+  feed("regional", "struma", "Струма", "https://www.struma.com/rss/"),
+  feed("regional", "dennews", "DenNews", "https://www.dennews.bg/posts/rss"),
 ]);
 
 export const ERM_ZAPAD_SOURCE = Object.freeze({

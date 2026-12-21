@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { fetchAirQuality } from "./scripts/air-quality.mjs";
+import { fetchEnergyNews } from "./scripts/energy-news.mjs";
 
 const runCollector = promisify(execFile);
 const transportCollectorPath = fileURLToPath(new URL("./scripts/transport-collect.mjs", import.meta.url));
@@ -23,6 +24,23 @@ export default defineConfig({
     name: "local-rila",
     apply: "serve",
     configureServer(server) {
+      // Public press only. Do not query or expose a household account in dev.
+      let headlines: Promise<unknown> | undefined;
+      let expires = 0;
+      server.middlewares.use("/__regional-news", async (request, response, next) => {
+        if (request.method !== "GET") return next();
+        if (!headlines || Date.now() >= expires) {
+          expires = Date.now() + 300_000;
+          headlines = fetchEnergyNews(new Date(), { query: null });
+        }
+        response.setHeader("Content-Type", "application/json; charset=utf-8");
+        try {
+          response.end(JSON.stringify(await headlines));
+        } catch {
+          response.statusCode = 502;
+          response.end(JSON.stringify({ error: "A helyi hírgyűjtés nem sikerült." }));
+        }
+      });
       // Serve a local snapshot without modifying the checked-in, PM-only seed.
       const historyFile = ".data-history/rila-local.json";
       let refresh: Promise<unknown> | undefined;

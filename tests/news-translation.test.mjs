@@ -5,7 +5,7 @@ import { addHungarianNewsTranslations } from "../scripts/news-translation.mjs";
 const data = {
   source: "live",
   updatedAt: "2026-09-16T12:00:00.000Z",
-  sources: [],
+  sources: [{ id: "source", scope: "regional" }],
   items: [{
     id: "story-1",
     sourceId: "source",
@@ -15,8 +15,8 @@ const data = {
     publishedAt: "2026-09-16T11:00:00.000Z",
     title: "Енергийна новина",
     summary: "Нова електроенергийна мрежа.",
-    category: "energy",
-    important: false,
+    areas: ["local", "kyustendil"],
+    places: ["Pasztra"],
     kind: "news",
     language: "bg",
   }],
