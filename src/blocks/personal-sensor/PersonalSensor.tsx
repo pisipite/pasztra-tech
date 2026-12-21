@@ -18,19 +18,21 @@ import type { PersonalSensorFeed } from "./usePersonalSensor";
 import "./personalSensor.css";
 
 type Metric<Key extends SensorMetric = SensorMetric> = { key: Key; label: string; shortLabel?: string; unit: string; color: string; decimals: number };
+const OUTSIDE = { shortLabel: "Kint", color: "var(--atlas-clay)" };
+const SMALL_HOUSE = { shortLabel: "Kisház", color: "var(--atlas-teal)" };
 const METRICS: Metric<OutdoorSensorMetric>[] = [
   { key: "pm25", label: "PM2,5", unit: "µg/m³", color: "var(--personal-pm25)", decimals: 1 },
   { key: "pm10", label: "PM10", unit: "µg/m³", color: "var(--personal-pm10)", decimals: 1 },
-  { key: "temperature", label: "Kinti hőmérséklet", shortLabel: "Kint", unit: "°C", color: "var(--personal-pm25)", decimals: 1 },
-  { key: "humidity", label: "Kinti páratartalom", shortLabel: "Kint", unit: "%", color: "var(--personal-humidity)", decimals: 1 },
+  { key: "temperature", label: "Kinti hőmérséklet", ...OUTSIDE, unit: "°C", decimals: 1 },
+  { key: "humidity", label: "Kinti páratartalom", ...OUTSIDE, unit: "%", decimals: 1 },
   { key: "pressure", label: "Légnyomás", unit: "hPa", color: "var(--personal-pressure)", decimals: 1 },
 ];
 const THERMOSTAT_METRIC: Metric = { key: "indoorTemperature", label: "Nagyház hőmérséklet", shortLabel: "Nagyház", unit: "°C", color: "var(--atlas-plum)", decimals: 1 };
-const GOVEE_TEMPERATURE: Metric = { key: "goveeTemperature", label: "Kisház hőmérséklet", shortLabel: "Kisház", unit: "°C", color: "var(--atlas-teal)", decimals: 1 };
-const GOVEE_HUMIDITY: Metric = { key: "goveeHumidity", label: "Kisház páratartalom", shortLabel: "Kisház", unit: "%", color: "var(--atlas-teal)", decimals: 1 };
+const GOVEE_TEMPERATURE: Metric = { key: "goveeTemperature", label: "Kisház hőmérséklet", ...SMALL_HOUSE, unit: "°C", decimals: 1 };
+const GOVEE_HUMIDITY: Metric = { key: "goveeHumidity", label: "Kisház páratartalom", ...SMALL_HOUSE, unit: "%", decimals: 1 };
 const ABSOLUTE_HUMIDITY: Metric[] = [
-  { key: "absoluteHumidity", label: "Kinti abszolút páratartalom", shortLabel: "Kint", unit: "g/m³", color: "var(--atlas-slate)", decimals: 1 },
-  { key: "goveeAbsoluteHumidity", label: "Kisház abszolút páratartalom", shortLabel: "Kisház", unit: "g/m³", color: "var(--atlas-clay)", decimals: 1 },
+  { key: "absoluteHumidity", label: "Kinti abszolút páratartalom", ...OUTSIDE, unit: "g/m³", decimals: 1 },
+  { key: "goveeAbsoluteHumidity", label: "Kisház abszolút páratartalom", ...SMALL_HOUSE, unit: "g/m³", decimals: 1 },
 ];
 const BATTERY_TEMPERATURE: Metric = { key: "batteryTemperature", label: "Akkumulátor-hőmérséklet", shortLabel: "Akku", unit: "°C", color: "var(--atlas-ochre)", decimals: 1 };
 const EXPLANATIONS: Record<SensorMetric, string> = {

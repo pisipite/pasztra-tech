@@ -3,7 +3,6 @@
   --panel-space: clamp(12px, 1.8vw, 24px);
   --personal-pm25: var(--atlas-clay);
   --personal-pm10: var(--atlas-ochre);
-  --personal-humidity: var(--atlas-slate);
   --personal-pressure: var(--atlas-green);
 }
 .personal-sensor__status { display: flex; align-items: center; gap: 7px; margin: 8px 0 0; color: var(--text-secondary); }
