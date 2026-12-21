@@ -48,6 +48,15 @@ const sourceStatus = {
   "setup-required": "beállítandó",
 };
 
+function MatchLabel({ item }: { item: EnergyNewsItem }) {
+  if (item.kind === "outage") return <span>Szolgáltatói értesítés</span>;
+  const matches = item.placeMatches ?? [];
+  const match = matches.find(({ field }) => field === "title")
+    ?? matches.find(({ field }) => field === "summary")
+    ?? matches[0];
+  return <span lang={match ? "bg" : "hu"}>{match?.term ?? item.places[0]}</span>;
+}
+
 type NewsCardProps = {
   item: EnergyNewsItem;
   source?: EnergyNewsSource;
@@ -73,7 +82,7 @@ function NewsCard({ item, source, showOriginal, translationBusy, translationLabe
         </a>
       </div>
       <div className="energy-news-card__labels">
-        {item.kind === "outage" ? <span>Szolgáltatói értesítés</span> : item.places.map((place) => <span key={place}>{place}</span>)}
+        <MatchLabel item={item} />
         {hasTranslation && <i>{showingHungarian ? "Magyar fordítás" : "Eredeti bolgár"}</i>}
       </div>
       <h3><a href={item.url} target="_blank" rel="noreferrer" lang={showingHungarian ? "hu" : "bg"}>{showingHungarian ? item.titleHu : item.title}</a></h3>

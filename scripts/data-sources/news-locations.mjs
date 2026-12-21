@@ -53,35 +53,56 @@ const alpine = whole(/планина(?:та)?|хижа|връх|сняг|лав�
 const mountain = whole(/рилски(?:я|ят|те)? (?:манастир|езера|планини|върхове|хижи)|рилската (?:планина|обител)|рилския край|мусала|мальовица|паничище|боровец/i);
 const energyTopic = whole(/(?:енергети|електроенерги|електропренос|електроразпредел|фотоволта|въглищн|ветроенерг|електроцентрал|електрозахранван)\p{L}*|(?:зелена|слънчева|вятърна|възобновяема|ядрена) енергия|(?:соларн|вятърн)\p{L}* (?:парк|панел|централ)\p{L}*|ток(?:а|ът)?|енергиен пазар|енергийни(?:те)? (?:проекти|мощности)|солари|електричество|аец|тец|вец|веи|кевр/i);
 
-// The unqualified name "Рила" is ambiguous; use nearby town/municipal cues,
-// and keep mountain and village tags together when both are mentioned.
-export function newsLocation(title, summary = "", categories = "") {
-  const text = [title, summary, categories].join(" ").normalize("NFC").replace(/\s+/g, " ")
-    .replace(/(?:ул\.|улица|бул\.|булевард|хотел|пфк|фк|соу|оу) [„"]?(?:рила|сандански|гоце делчев|благоевград|кюстендил)(?!\p{L})|яне сандански/giu, "");
-  if (energyTopic.test(title + " " + categories) || energyTopic.test(summary.slice(0, 180))) return null;
+function searchable(value) {
+  return value.normalize("NFC").replace(/\s+/g, " ")
+    .replace(/(?:ул\.|улица|бул\.|булевард|хотел|пфк|фк|соу|оу) [„"]?(?:рила|сандански|гоце делчев|благоевград|кюстендил)(?!\p{L})|яне сандански/giu, "\n");
+}
+
+export function newsLocation(title, summary = "", categories = []) {
+  const tags = Array.isArray(categories) ? categories : [categories];
+  if ([title, summary.slice(0, 180), ...tags].some((value) => energyTopic.test(value))) return null;
+
+  // Keep the first supporting phrase per place, preferring the headline.
+  // A phrase must occur within one field, never across two RSS categories.
+  const fields = [
+    ["title", searchable(title)],
+    ["summary", searchable(summary)],
+    ...tags.map((tag) => ["category", searchable(tag)]),
+  ];
+  function find(pattern) {
+    for (const [field, text] of fields) {
+      const term = pattern.exec(text)?.[0];
+      if (term) return { field, term };
+    }
+    return null;
+  }
 
   const areas = new Set();
-  const places = new Set();
-  const mentionsRila = rila.test(text);
-  const city = town.test(text) || (mentionsRila && municipal.test(text) && !alpine.test(text));
-  if (city) places.add("Rila");
+  const placeMatches = [];
+  // Context can disambiguate Rila, but is not itself a place-name match.
+  const mentionsRila = find(rila);
+  const city = find(town) || (mentionsRila && find(municipal) && !find(alpine) ? mentionsRila : null);
+  if (city) placeMatches.push({ place: "Rila", ...city });
   for (const [name, pattern] of localNames) {
-    if (pattern.test(text)) places.add(name);
+    const match = find(pattern);
+    if (match) placeMatches.push({ place: name, ...match });
   }
-  if (places.size) {
+  if (placeMatches.length) {
     areas.add("local");
     areas.add("kyustendil");
   }
-  if (mountain.test(text) || (mentionsRila && !city)) {
+  const peak = find(mountain) || (!city && mentionsRila);
+  if (peak) {
     areas.add("mountain");
-    places.add("Rila-hegység");
+    placeMatches.push({ place: "Rila-hegység", ...peak });
   }
   for (const [district, names] of districtNames) {
     for (const [name, pattern] of names) {
-      if (!pattern.test(text)) continue;
-      places.add(name);
+      const match = find(pattern);
+      if (!match) continue;
+      placeMatches.push({ place: name, ...match });
       areas.add(district);
     }
   }
-  return places.size ? { areas: [...areas], places: [...places] } : null;
+  return placeMatches.length ? { areas: [...areas], places: placeMatches.map(({ place }) => place), placeMatches } : null;
 }

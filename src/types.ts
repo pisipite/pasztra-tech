@@ -149,6 +149,7 @@ export interface EnergyNewsItem {
   summaryHu?: string;
   areas: NewsArea[];
   places: string[];
+  placeMatches?: Array<{ place: string; term: string; field: "title" | "summary" | "category" }>;
   kind: "news" | "outage";
   language: "bg";
 }

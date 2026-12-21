@@ -50,6 +50,11 @@ test("RSS: a rövidítés előtti ajánló, rovat és a helyes abszolút link is
   const [item] = parseNewsFeed(block, source);
   assert.equal(item.url, "https://example.com/post?p=20");
   assert.deepEqual(item.areas, ["local", "kyustendil", "blagoevgrad"]);
+  assert.deepEqual(item.placeMatches, [
+    { place: "Pasztra", term: "Пастра", field: "summary" },
+    { place: "Blagoevgrad", term: "Благоевград", field: "category" },
+  ]);
+  assert.ok(!item.summary.includes("Пастра"));
   assert.equal(item.publishedAt, "2026-12-21T08:00:00.000Z");
   assert.ok(item.summary.length < 265);
   assert.deepEqual(parseNewsFeed(rss("Пастра", "javascript:void(0)"), source), []);
@@ -62,6 +67,28 @@ test("Atom: a cikkre mutató hivatkozás marad, nem a csatorna önhivatkozása",
     <summary>Пътят до Рилския манастир.</summary></entry></feed>`, source);
   assert.equal(item.url, "https://example.com/mountain");
   assert.deepEqual(item.areas, ["mountain"]);
+  assert.deepEqual(item.placeMatches, [{ place: "Rila-hegység", term: "Рилския манастир", field: "summary" }]);
+});
+
+test("a találat az eredeti névalakot őrzi meg, egy helyhez csak egy kifejezést ír ki", () => {
+  const result = newsLocation("Пътят в Кюстендилско", "От Кюстендил до град Рила", ["Кюстендил"]);
+  assert.deepEqual(result.placeMatches, [
+    { place: "Rila", term: "град Рила", field: "summary" },
+    { place: "Kjusztendil", term: "Кюстендилско", field: "title" },
+  ]);
+  assert.equal(newsLocation("Новини", "", ["Бобов", "дол"]), null);
+});
+
+test("régi cikkből csak az igazolható találatok állnak helyre, a magyar fordítás megmarad", async () => {
+  const data = await collect(rss("Новини от Дупнишко"));
+  const previous = {
+    ...data.items[0], placeMatches: undefined, places: ["Dupnica", "Sztob"],
+    titleHu: "Hírek Dupnicából", summaryHu: "Fordítás",
+  };
+  const result = await addHungarianNewsTranslations({ ...data, items: [] }, { previousItems: [previous], requestedUrl: "" });
+  assert.deepEqual(result.items[0].placeMatches, [{ place: "Dupnica", term: "Дупнишко", field: "title" }]);
+  assert.deepEqual(result.items[0].places, ["Dupnica", "Sztob"]);
+  assert.equal(result.items[0].titleHu, previous.titleHu);
 });
 
 test("az üres találat, a régi csatorna és a hibás HTML-válasz külön állapot", async () => {

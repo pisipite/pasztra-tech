@@ -1,4 +1,5 @@
 import { DATA_SOURCE_ENDPOINTS } from "./data-sources/endpoints.mjs";
+import { newsLocation } from "./data-sources/news-locations.mjs";
 
 const batchSize = 40;
 const providerName = "Google Gemini";
@@ -22,6 +23,14 @@ async function previousNews(historyUrl, fetcher) {
   }
 }
 
+function restorePlaceMatches(item) {
+  if (item.placeMatches || !item.places?.length) return item;
+  // Old snapshots only kept the headline and a clipped RSS description.
+  // Do not guess missing category matches or change the original filters.
+  const found = newsLocation(item.title, item.summary)?.placeMatches ?? [];
+  return { ...item, placeMatches: found.filter(({ place }) => item.places.includes(place)) };
+}
+
 function mergeNewsHistory(data, previousItems) {
   const press = new Set(data.sources.filter((source) => source.scope !== "provider").map((source) => source.id));
   // Only keep geographically classified articles. Never import legacy
@@ -43,7 +52,8 @@ function mergeNewsHistory(data, previousItems) {
   ));
   const items = [...freshItems, ...archivedItems]
     .sort((left, right) => Date.parse(right.publishedAt) - Date.parse(left.publishedAt))
-    .slice(0, maximumNewsItems);
+    .slice(0, maximumNewsItems)
+    .map(restorePlaceMatches);
   const sources = data.sources.map((source) => ({
     ...source,
     itemCount: items.filter((item) => item.sourceId === source.id).length,

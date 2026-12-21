@@ -82,7 +82,7 @@ function feedContents(xml, source) {
     const summary = firstTag(block, ["description", "summary", "content:encoded", "content"])
       .replace(/(?:The post|Публикацията|Записът) .*(?:appeared first on|публикувана първо|за първи път в).*/i, "").trim();
     const categories = [...block.matchAll(/<category\b[^>]*>([\s\S]*?)<\/category>/gi)]
-      .map(([, category]) => cleanText(category)).join(" ");
+      .map(([, category]) => cleanText(category));
     const location = newsLocation(title, summary, categories);
     if (!location) continue;
     items.push({
