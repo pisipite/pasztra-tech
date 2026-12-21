@@ -7,7 +7,6 @@ import type { PersonalSensorData } from "./types";
 export function usePersonalSensor(endpoint: string) {
   const [data, setData] = useState<PersonalSensorData | null>(null);
   const [clock, setClock] = useState(() => Date.now());
-  const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
   const load = useCallback(async () => {
@@ -29,17 +28,7 @@ export function usePersonalSensor(endpoint: string) {
     return () => { window.clearTimeout(initial); window.clearInterval(timer); };
   }, [load]);
 
-  const refreshLocal = async () => {
-    setBusy(true);
-    try {
-      const response = await fetch(`${import.meta.env.BASE_URL}__personal-sensor/refresh`, { method: "POST" });
-      if (!response.ok) throw new Error("A helyi lekérdezés nem sikerült.");
-      await load();
-    } catch { setMessage("A szenzor most nem frissíthető; az utolsó ismert értékek maradnak láthatók."); }
-    finally { setBusy(false); }
-  };
-
-  return { data, clock, load, refreshLocal, busy, message };
+  return { data, clock, load, message };
 }
 
 export type PersonalSensorFeed = ReturnType<typeof usePersonalSensor>;

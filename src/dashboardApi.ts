@@ -27,3 +27,15 @@ export async function fetchFreshJson<T>(url: URL): Promise<T> {
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json() as Promise<T>;
 }
+
+/** Vite preview only. One failed collector must not hide the other's new data. */
+export async function refreshLocalSources(signal: AbortSignal) {
+  const sources = [
+    { path: "__personal-sensor/refresh", label: "Saját szenzor" },
+    { path: "__transport/refresh", label: "Közlekedés" },
+  ];
+  const results = await Promise.allSettled(sources.map(({ path }) =>
+    fetch(`${import.meta.env.BASE_URL}${path}`, { method: "POST", cache: "no-store", signal })));
+  return results.flatMap((result, index) =>
+    result.status === "fulfilled" && result.value.ok ? [] : [sources[index].label]);
+}

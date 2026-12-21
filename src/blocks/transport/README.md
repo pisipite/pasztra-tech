@@ -61,12 +61,12 @@ böngészőjében vagy gyakori automatikus feladatként futtatni.
 Az alapcsempét OSM France szolgálja ki, látható OpenStreetMap/OSM France
 forrásmegjelöléssel. A központi OSM-csempék a helyi előnézetben blokkolva voltak.
 
-A GitHub Pages workflow a többi adatfrissítés után futtatja a közlekedési
+A GitHub Actions munkafolyamat a többi adatfrissítés után futtatja a közlekedési
 gyűjtőt. A korábbi publikált pillanatképet visszaolvassa, hogy a repülőnyom
 és a frissítési idő ne vesszen el két build között.
 
-A blokk frissítőgombja a publikált oldalon a közös GitHub Actions-adatfrissítést
-indítja. A helyi Vite-előnézetben közvetlenül az aktuális közlekedési forrásokat
+A menüsor frissítőgombja a publikált oldalon a közös GitHub Actions-adatfrissítést
+indítja. A Vite-előnézet alapbeállításával a helyi közlekedési és szenzoradatokat
 kéri le a fejlesztői szerveren keresztül, GitHub-futás nélkül. A TomTom-kulcs
 helyi próbához a `TOMTOM_API_KEY` környezeti változóban, publikáláshoz a
 GitHub Actions azonos nevű secretjében legyen; ne kerüljön a böngészőbe vagy

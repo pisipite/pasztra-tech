@@ -101,14 +101,14 @@
 :root :is(.theme-switch, .theme-switch button) { border-radius: 6px; }
 :root .theme-switch button { min-height: 36px; font-family: "Manrope", sans-serif; text-transform: none; font-size: 11px; }
 :root .theme-switch button > span:first-child { min-width: 20px; }
-:root :is(.data-refresh-button, .refresh-button, .energy-news-card__translate, .energy-news-load-more, .bulgaria-mix__map-toggle) {
+:root :is(.energy-news-card__translate, .energy-news-load-more, .bulgaria-mix__map-toggle) {
   min-height: 40px; border-width: 1px; border-radius: 6px;
   font-family: "Manrope", sans-serif; font-size: 12px; letter-spacing: 0; text-transform: none;
 }
 :root .activity-bar { padding-block: 8px; border-bottom-width: 1px; font-size: 12px; box-shadow: none; }
 :root .activity-bar__item button { min-height: 32px; }
 :root :is(a, button, input, select, summary):focus-visible { outline: 3px solid var(--accent-focus); outline-offset: 4px; }
-:root .section-nav a:focus-visible { outline-color: #073f39; outline-offset: -4px; }
+:root .section-nav :is(a, button):focus-visible { outline-color: #073f39; outline-offset: -4px; }
 .skip-link { position: fixed; z-index: 2000; top: 8px; left: 16px; padding: 12px 18px; transform: translateY(-160%); color: #073f39; background: #fff4dc; border-radius: 6px; }
 .skip-link:focus { transform: translateY(0); }
 
@@ -147,14 +147,15 @@
   :root .intro__content { max-width: 88%; }
   :root .energy-news-card { padding: 20px; }
 }
+@media (max-width: 900px) {
+  :root .section-nav { padding: 4px 16px; }
+  :root .section-nav a { justify-content: flex-start; min-height: 44px; font-size: 13px; }
+  :root .section-nav__toggle, :root .section-nav__refresh { min-height: 44px; }
+}
 @media (max-width: 760px) {
   :root .topbar { height: 68px; padding-inline: 16px; }
   :root .brand { font-size: 20px; }
   :root .theme-switch button { min-width: 32px; min-height: 36px; padding-inline: 4px; }
-  :root .section-nav { padding: 4px 16px; }
-  :root .section-nav a { justify-content: flex-start; min-height: 44px; font-size: 13px; }
-  :root .section-nav__toggle, :root .section-nav__refresh { min-height: 44px; }
-  :root .section-nav__refresh { flex-basis: 44px; }
   :root .back-to-top { width: 44px; min-height: 44px; }
   :root .energy-news-controls { flex-wrap: wrap; overflow: visible; gap: 8px; }
   :root .energy-news-controls__categories { flex-wrap: wrap; }

@@ -10,7 +10,7 @@ export function useActiveSection() {
     let frame = 0;
     const update = () => {
       frame = 0;
-      const mobileControls = document.querySelector(".section-nav__mobile-controls");
+      const mobileControls = document.querySelector(".section-nav__toggle");
       const nav = document.querySelector(".section-nav");
       // Opening the mobile menu must not move the reading line down the page.
       const navHeight = mobileControls?.getBoundingClientRect().height || nav?.getBoundingClientRect().height || 52;

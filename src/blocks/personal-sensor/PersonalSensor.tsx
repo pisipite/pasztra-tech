@@ -60,10 +60,8 @@ const measuredTime = dateTimeFormatter({ month: "short", day: "numeric", hour: "
 const fullDate = dateTimeFormatter({ year: "numeric", month: "short", day: "numeric" });
 const safeTime = (value?: string | null) => value && Number.isFinite(Date.parse(value)) ? measuredTime.format(new Date(value)) : "—";
 
-type Props = { sensor: PersonalSensorFeed; loading: boolean; refreshLabel: string; onRefresh: () => void };
-
-export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Props) {
-  const { data, clock, busy, message, refreshLocal } = sensor;
+export function PersonalSensor({ sensor }: { sensor: PersonalSensorFeed }) {
+  const { data, clock, message } = sensor;
   const selection = usePeriodSelection();
   const { period, anchor, customStart, customEnd } = selection;
   const { group, setGroup, hidden, toggleMetric } = useSensorFilters();
@@ -138,10 +136,7 @@ export function PersonalSensor({ sensor, loading, refreshLabel, onRefresh }: Pro
       </div>
     </div>
     {(message || data?.error) && <p className="personal-sensor__message" role="status">{message || "A forrás nem válaszolt teljesen; a korábban rögzített mérések láthatók."}</p>}
-    <div className="personal-sensor__summary">
-      <SensorClimateHighlights data={data} clock={clock} ventilation={message ? null : ventilation} />
-      <button className="refresh-button" disabled={busy || loading} onClick={import.meta.env.DEV ? refreshLocal : onRefresh}><span aria-hidden="true">↻ </span>{busy ? "Frissítés…" : import.meta.env.DEV ? "Frissítés" : refreshLabel}</button>
-    </div>
+    <SensorClimateHighlights data={data} clock={clock} ventilation={message ? null : ventilation} />
     <div className="personal-sensor__chart-head">
       <h3>{CHART_TITLES[group]} alakulása</h3>
       <SensorGroupPicker group={group} onSelect={(next) => { setGroup(next); setOpenInfo(null); }} />

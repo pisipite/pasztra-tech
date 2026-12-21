@@ -46,4 +46,6 @@ Az oldal alapból bemutató adatokkal indul. A GitHub Actions a GoSungrow segít
 
 API-kulcsot vagy jelszót ne írj a repositoryba: ezeket kizárólag GitHub Actions Secretsként add meg.
 
-Az oldal fejlécében lévő **Adatok frissítése** gomb manuálisan is elindíthatja a munkafolyamatot. Az első használat előtt az Adatkapcsolat panelen egy kizárólag ehhez a repositoryhoz tartozó, **Actions: Read and write** jogosultságú finomhangolt GitHub-tokent kell megadni. A token a repositoryba és a közzétett fájlokba nem kerül be; csak az adott böngésző helyi tárhelyén marad.
+A rögzített menüsor **Adatok frissítése** gombja az összes adatforrás közös frissítését indítja, vagy megvárja a már futó adatgyűjtést. Az első használat előtt az Adatkapcsolat panelen egy kizárólag ehhez a repositoryhoz tartozó, **Actions: Read and write** jogosultságú finomhangolt GitHub-tokent kell megadni. A token a repositoryba és a közzétett fájlokba nem kerül be; csak az adott böngésző helyi tárhelyén marad.
+
+A Vite fejlesztői szerveren beállított élő végpont és GitHub-token hiányában a gomb a helyi szenzor- és közlekedési gyűjtőt indítja párhuzamosan, majd újraolvassa az oldal adatait. Ilyenkor nem indul GitHub-futtatás.

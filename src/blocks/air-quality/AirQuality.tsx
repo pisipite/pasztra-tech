@@ -47,7 +47,9 @@ function RegionTable({ towns, onSelect }: { towns: Town[]; onSelect: (id: string
   </details>;
 }
 
-export function AirQuality({ endpoint, enabled, refreshSeconds }: { endpoint: string; enabled: boolean; refreshSeconds: number }) {
+type Props = { endpoint: string; enabled: boolean; refreshSeconds: number; refreshVersion: number };
+
+export function AirQuality({ endpoint, enabled, refreshSeconds, refreshVersion }: Props) {
   const selection = usePeriodSelection();
   const { period, anchor, customStart, customEnd } = selection;
   const { group, setGroup, hidden, toggleMetric, showMetric } = useSensorFilters();
@@ -85,7 +87,7 @@ export function AirQuality({ endpoint, enabled, refreshSeconds }: { endpoint: st
     void load();
     const timer = window.setInterval(() => void load(), Math.max(60, refreshSeconds || 300) * 1000);
     return () => { controller.abort(); window.clearInterval(timer); };
-  }, [endpoint, available, refreshSeconds]);
+  }, [endpoint, available, refreshSeconds, refreshVersion]);
 
   const invalidRange = period === "custom" && (!customStart || !customEnd || customStart > customEnd);
   const [start, end] = sensorPeriodBounds(period, anchor, customStart, customEnd);

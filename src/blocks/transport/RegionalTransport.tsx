@@ -13,7 +13,6 @@ const timeFormat = dateTimeFormatter({ month: "short", day: "numeric", hour: "2-
 const numberFormat = new Intl.NumberFormat("hu-HU", { maximumFractionDigits: 0 });
 const dateLabel = (value?: string) => value && Number.isFinite(Date.parse(value)) ? timeFormat.format(new Date(value)) : "–";
 type LayerKey = "aircraft" | "trains" | "roads" | "borders";
-type Props = { loading: boolean; refreshLabel: string; onRefresh: () => void };
 const roadCategories: Record<string, string> = {
   accident: "Baleset", jam: "Torlódás", laneClosed: "Sávlezárás", roadClosed: "Útlezárás", roadWorks: "Útépítés",
   flooding: "Árvíz", ice: "Jeges út", fog: "Köd", dangerousConditions: "Veszélyes útviszonyok",
@@ -89,7 +88,7 @@ function trainTitle(train: Train) {
   return train.route ? `${train.route.origin} → ${train.route.destination} · ${train.label}` : `Útvonal nem ismert · ${train.label}`;
 }
 
-export function RegionalTransport({ loading, refreshLabel, onRefresh }: Props) {
+export function RegionalTransport({ refreshVersion }: { refreshVersion: number }) {
   const mapElement = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const groups = useRef<Record<LayerKey, L.LayerGroup> | null>(null);
@@ -104,17 +103,9 @@ export function RegionalTransport({ loading, refreshLabel, onRefresh }: Props) {
   const [railwayCount, setRailwayCount] = useState(0);
   const [selectedAircraftId, setSelectedAircraftId] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const [localRefreshing, setLocalRefreshing] = useState(false);
-  const [localRefreshed, setLocalRefreshed] = useState(false);
   const [clock, setClock] = useState(() => Date.now());
   const [visible, setVisible] = useState<Record<LayerKey, boolean>>({ aircraft: true, trains: true, roads: true, borders: true });
   const [boundaryError, setBoundaryError] = useState(false);
-
-  useEffect(() => {
-    if (!localRefreshed) return;
-    const timer = window.setTimeout(() => setLocalRefreshed(false), 8_000);
-    return () => window.clearTimeout(timer);
-  }, [localRefreshed]);
 
   useEffect(() => {
     if (!mapElement.current) return;
@@ -183,7 +174,7 @@ export function RegionalTransport({ loading, refreshLabel, onRefresh }: Props) {
     void load();
     const timer = window.setInterval(() => void load(), 60_000);
     return () => { active = false; window.clearInterval(timer); };
-  }, [refreshLabel]);
+  }, [refreshVersion]);
 
   useEffect(() => {
     const layers = groups.current;
@@ -277,24 +268,6 @@ export function RegionalTransport({ loading, refreshLabel, onRefresh }: Props) {
   const borders = snapshot?.borders ?? [];
   const selectedFlight = planes.find((item) => item.id === selectedAircraftId);
   const toggle = (key: LayerKey) => setVisible((current) => ({ ...current, [key]: !current[key] }));
-  const refresh = async () => {
-    if (!import.meta.env.DEV) { onRefresh(); return; }
-    if (localRefreshing) return;
-    setLocalRefreshing(true);
-    setLocalRefreshed(false);
-    setError("");
-    try {
-      const response = await fetch("/__transport/refresh", { method: "POST", cache: "no-store" });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      setSnapshot(await fetchTransportSnapshot());
-      setClock(Date.now());
-      setLocalRefreshed(true);
-    } catch {
-      setError("A helyi közlekedési adatgyűjtés nem sikerült. Ellenőrizd a fejlesztői szerver naplóját.");
-    } finally {
-      setLocalRefreshing(false);
-    }
-  };
   const focusAircraft = (aircraft: Aircraft) => {
     setSelectedAircraftId(aircraft.id);
     map.current?.flyTo([aircraft.latitude, aircraft.longitude], Math.max(map.current.getZoom(), 9));
@@ -321,8 +294,6 @@ export function RegionalTransport({ loading, refreshLabel, onRefresh }: Props) {
         <h2>Mi mozog a környéken?</h2>
       </div>
       <div className="transport-header-tools section-header__tools">
-        <button className="refresh-button" type="button" onClick={() => void refresh()} disabled={loading || localRefreshing} title={import.meta.env.DEV ? "Közlekedési források azonnali lekérése a helyi gépen" : "Az oldal összes adatának frissítése, a közlekedési adatokkal együtt"} aria-describedby={loading ? "manual-refresh-status" : undefined}><span aria-hidden="true">↻ </span>{localRefreshing ? "Közlekedés frissítése…" : localRefreshed ? "Frissítve" : refreshLabel}</button>
-        {localRefreshing && <small className="transport-header-tools__status" role="status">Repülők, vonatok, utak és határok lekérése…</small>}
         <div className="transport-freshness-group" role="status">
           <div className="transport-freshness"><i className={!flightStale && snapshot?.sources.aircraft.status === "ok" ? "is-live" : ""} />
             <span>{sourceLabel(snapshot?.sources.aircraft, flightStale)}<small>Repülők: {dateLabel(snapshot?.sources.aircraft.updatedAt)}</small></span></div>

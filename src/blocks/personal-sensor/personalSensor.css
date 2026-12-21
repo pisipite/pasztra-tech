@@ -8,10 +8,8 @@
 .personal-sensor__status { display: flex; align-items: center; gap: 7px; margin: 8px 0 0; color: var(--text-secondary); }
 .personal-sensor__status > span { width: 8px; height: 8px; border-radius: 50%; background: #a29b89; }
 .personal-sensor__status > span.is-fresh { background: #4c9a66; }
-.personal-sensor__summary { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
-.personal-sensor__summary > .refresh-button { margin-inline-start: auto; padding-inline: 10px; border-color: var(--surface-border); color: var(--text-primary); background: var(--surface-inset); }
 .personal-sensor__message { margin: 0 0 10px; padding: 8px 12px; border-left: 3px solid var(--personal-pm25); color: var(--text-secondary); background: var(--surface-inset); font-size: 13px; line-height: 1.5; }
-.personal-sensor__highlights { display: flex; flex: 1 1 170px; min-width: 0; align-items: flex-start; flex-wrap: wrap; gap: 6px; }
+.personal-sensor__highlights { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .personal-sensor__highlight { position: relative; min-width: 0; border: 1px solid var(--surface-border); border-radius: 8px; background: var(--surface-inset); color: var(--text-secondary); font-size: 13px; }
 .personal-sensor__highlight > :is(summary, button), .personal-sensor__highlight--unavailable { padding: 8px 11px; line-height: 1.5; }
 .personal-sensor__highlight > :is(summary, button) { border-radius: inherit; cursor: pointer; }

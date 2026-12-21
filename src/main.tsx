@@ -19,7 +19,7 @@ import { isValidClimateValues } from "./climateData";
 import { PAGE_BLOCKS } from "./config/pageBlocks";
 import { DATA_FILES } from "./config/dataFiles";
 import { repairClimateHistory } from "../scripts/govee-temperature.mjs";
-import { dashboardUrl, dataFileUrl, fetchFreshJson } from "./dashboardApi";
+import { dashboardUrl, dataFileUrl, fetchFreshJson, refreshLocalSources } from "./dashboardApi";
 import { rangeForPeriod } from "./dateUtils";
 import { getInitialSettings, storeSettings, type DashboardSettings } from "./dashboardSettings";
 import { makeDemoData } from "./demoData";
@@ -98,6 +98,8 @@ function App() {
   const [manualRefreshMessage, setManualRefreshMessage] = useState(refreshSession ? "Korábbi frissítés ellenőrzése…" : "");
   const [translationStatus, setTranslationStatus] = useState<{ title: string; step: string; queued: number; cancel: () => void } | null>(null);
   const dispatchRef = useRef<ReturnType<typeof dispatchDashboardRefresh> | null>(null);
+  const localRefreshRef = useRef<AbortController | null>(null);
+  const [refreshVersion, setRefreshVersion] = useState(0);
   const [themePreference, setThemePreference] = useState<ThemePreference>(initialThemePreference);
   const [systemDark, setSystemDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches);
   const darkMode = themePreference === "system" ? systemDark : themePreference === "dark";
@@ -169,6 +171,18 @@ function App() {
   useEffect(() => startPolling(() => void loadEnergyNews(settings), settings.refreshSeconds),
     [settings, loadEnergyNews]);
 
+  const reloadSnapshots = useCallback(async () => {
+    // Rila and transport manage their own polling. Signal new data without
+    // remounting the maps or reloading on each refresh status change.
+    setRefreshVersion((version) => version + 1);
+    await Promise.all([
+      loadData(period, settings, anchor, customStart, customEnd),
+      loadBulgariaMix(settings),
+      loadEnergyNews(settings),
+      loadPersonalSensor(),
+    ]);
+  }, [period, settings, anchor, customStart, customEnd, loadData, loadBulgariaMix, loadEnergyNews, loadPersonalSensor]);
+
   useEffect(() => {
     const syncClock = () => setClock(Date.now());
     const timer = window.setInterval(syncClock, 60_000);
@@ -235,6 +249,13 @@ function App() {
   }, []);
 
   const cancelManualRefresh = useCallback(() => {
+    if (localRefreshRef.current) {
+      localRefreshRef.current.abort();
+      localRefreshRef.current = null;
+      setManualRefreshState("idle");
+      setManualRefreshMessage("A várakozás megszakadt; a helyi adatgyűjtés folytatódhat.");
+      return;
+    }
     const active = refreshSessionRef.current;
     if (!active) return;
     cancelledRefreshRequestsRef.current.add(active.requestedAt);
@@ -254,7 +275,7 @@ function App() {
   }, [settings.githubToken, updateRefreshSession]);
 
   const triggerManualRefresh = useCallback(() => {
-    if (refreshSession) return;
+    if (refreshSession || localRefreshRef.current) return;
     if (dispatchRef.current) {
       setManualRefreshState("idle");
       setManualRefreshMessage("Az előző indítás visszavonása folyamatban van; próbáld újra néhány másodperc múlva.");
@@ -324,12 +345,7 @@ function App() {
         }, controller.signal);
         if (controller.signal.aborted) return;
         setData(withRepairedClimate(freshData));
-        await Promise.all([
-          loadData(period, settings, anchor, customStart, customEnd),
-          loadBulgariaMix(settings),
-          loadEnergyNews(settings),
-          loadPersonalSensor(),
-        ]);
+        await reloadSnapshots();
         if (controller.signal.aborted) return;
         setClock(Date.now());
         updateRefreshSession(null);
@@ -337,10 +353,6 @@ function App() {
         setManualRefreshMessage(freshData.warnings?.length
           ? `Kész: frissítés részleges; ${freshData.warnings.map((warning) => warning.source).join(", ")} nem frissült.`
           : `Kész: az új adatok megérkeztek (${formatTime(freshData.refreshedAt ?? freshData.updatedAt)}).`);
-        window.setTimeout(() => {
-          setManualRefreshState((current) => current === "success" ? "idle" : current);
-          setManualRefreshMessage((current) => current.startsWith("Kész:") ? "" : current);
-        }, 8_000);
       } catch (refreshError) {
         if (controller.signal.aborted) return;
         updateRefreshSession(null);
@@ -349,7 +361,16 @@ function App() {
       }
     })();
     return () => controller.abort();
-  }, [refreshSession, settings, period, anchor, customStart, customEnd, loadData, loadBulgariaMix, loadEnergyNews, loadPersonalSensor, updateRefreshSession]);
+  }, [refreshSession, settings, reloadSnapshots, updateRefreshSession]);
+
+  useEffect(() => {
+    if (manualRefreshState !== "success") return;
+    const timer = window.setTimeout(() => {
+      setManualRefreshState("idle");
+      setManualRefreshMessage("");
+    }, 8_000);
+    return () => window.clearTimeout(timer);
+  }, [manualRefreshState]);
 
   useEffect(() => {
     if (document.visibilityState !== "visible" || !settings.live || !settings.endpoint || !settings.githubToken) return;
@@ -365,7 +386,34 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [clock, data.updatedAt, settings.live, settings.endpoint, settings.githubToken, manualRefreshState, triggerManualRefresh]);
 
-  const manualRefreshBusy = Boolean(refreshSession);
+  const localPreview = import.meta.env.DEV && !(settings.live && settings.endpoint && settings.githubToken);
+  const manualRefreshBusy = Boolean(refreshSession) || manualRefreshState === "waiting";
+  const refreshFromMenu = async () => {
+    setNavigationOpen(false);
+    if (manualRefreshBusy || localRefreshRef.current) return;
+    if (!localPreview) return triggerManualRefresh();
+
+    const controller = new AbortController();
+    localRefreshRef.current = controller;
+    setManualRefreshState("waiting");
+    setManualRefreshMessage("Saját szenzor és közlekedés helyi lekérése…");
+    try {
+      const failures = await refreshLocalSources(controller.signal);
+      if (controller.signal.aborted) return;
+      await reloadSnapshots();
+      if (controller.signal.aborted) return;
+      setManualRefreshState(failures.length ? "error" : "success");
+      setManualRefreshMessage(failures.length
+        ? `Nem sikerült a helyi frissítés: ${failures.join(", ")}.`
+        : "Kész: a helyi adatgyűjtés befejeződött.");
+    } catch {
+      if (controller.signal.aborted) return;
+      setManualRefreshState("error");
+      setManualRefreshMessage("A helyi adatok frissítése nem sikerült.");
+    } finally {
+      if (localRefreshRef.current === controller) localRefreshRef.current = null;
+    }
+  };
   const manualRefreshLabel = manualRefreshState === "starting"
     ? "Indítás…"
     : manualRefreshState === "waiting"
@@ -392,25 +440,27 @@ function App() {
             <span className={`stream-indicator ${solarConnected ? "is-online" : "is-offline"}`} title={`Napelem: ${solarConnected ? "kapcsolódva" : "nincs friss adat"}`}><i /><span><strong>Napelem</strong><small>{solarConnected ? "kapcsolat" : data.connections?.solar.stale ? "korábbi adat" : "nincs adat"}</small></span></span>
             <span className={`stream-indicator ${climateConnected ? "is-online" : "is-offline"}`} title={`Hőmérséklet: ${climateConnected ? "kapcsolódva" : "nincs friss adat"}`}><i /><span><strong>Hőmérséklet</strong><small>{climateConnected ? "kapcsolat" : data.connections?.climate.stale ? "korábbi adat" : "nincs adat"}</small></span></span>
           </div>
-          <button className={`data-refresh-button is-${manualRefreshState}`} onClick={triggerManualRefresh} disabled={manualRefreshBusy} title="Az oldal összes adatának frissítése" aria-describedby={manualRefreshBusy ? "manual-refresh-status" : undefined}>
-            <i aria-hidden="true">↻</i><span>{manualRefreshLabel}</span>
-          </button>
           <button className="icon-button" onClick={() => setSettingsOpen(true)} aria-label="Adatkapcsolat beállításai">•••</button>
         </div>
       </header>
 
       <div className="sticky-navigation">
       <nav className={`section-nav${navigationOpen ? " is-open" : ""}`} id="section-menu" aria-label="Ugrás az oldal szakaszaihoz">
-        <div className="section-nav__mobile-controls">
         <button className={`section-nav__toggle${navigationOpen ? " is-open" : ""}`} type="button" aria-label={navigationOpen ? "Menü bezárása" : "Menü megnyitása"} aria-expanded={navigationOpen} aria-controls="section-menu-links" onClick={() => setNavigationOpen((open) => !open)}>
           <span className="menu-toggle__icon" aria-hidden="true"><i /><i /><i /></span>
           <strong>Menü</strong>
         </button>
-        <button className="section-nav__refresh" type="button" onClick={triggerManualRefresh} disabled={manualRefreshBusy} title="Az oldal összes adatának frissítése" aria-label={manualRefreshBusy ? "Adatfrissítés folyamatban" : "Adatok frissítése"}>↻</button>
-        </div>
         <div className="section-nav__track" id="section-menu-links">
           {PAGE_BLOCKS.map((block) => <a href={`#${block.id}`} key={block.id} aria-current={activeSection === block.id ? "location" : undefined} onClick={() => setNavigationOpen(false)}>{block.navigationLabel}</a>)}
         </div>
+        <button className={`section-nav__refresh is-${manualRefreshState}`} type="button" onClick={refreshFromMenu}
+          disabled={manualRefreshBusy} aria-label={manualRefreshLabel} aria-describedby={manualRefreshBusy ? "manual-refresh-status" : undefined}
+          title={localPreview ? "Helyi szenzor- és közlekedési adatok gyűjtése, az oldal adatainak újraolvasása" : "Az oldal összes adatának frissítése"}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M20 5v6h-6M4 19v-6h6M20 11a8 8 0 0 0-14-4M4 13a8 8 0 0 0 14 4" />
+          </svg>
+          <span>{manualRefreshLabel}</span>
+        </button>
       </nav>
       {(manualRefreshBusy || translationStatus) && <div className="activity-bar" id="manual-refresh-status" role="status" aria-live="polite">
         {manualRefreshBusy && <span className="activity-bar__item"><i aria-hidden="true" /> <strong>Adatfrissítés</strong><span>{manualRefreshMessage}</span><button type="button" onClick={cancelManualRefresh} aria-label="Adatfrissítés visszavonása">Visszavonás</button></span>}
@@ -451,15 +501,15 @@ function App() {
         />
 
         <SolarForecast data={data} />
-        <PersonalSensor sensor={personalSensor} loading={manualRefreshBusy} refreshLabel={manualRefreshLabel} onRefresh={triggerManualRefresh} />
+        <PersonalSensor sensor={personalSensor} />
 
         <ConsumptionPlanner data={data} />
 
         <SunHorizon />
 
-        <AirQuality endpoint={settings.endpoint} enabled={settings.live} refreshSeconds={settings.refreshSeconds} />
+        <AirQuality endpoint={settings.endpoint} enabled={settings.live} refreshSeconds={settings.refreshSeconds} refreshVersion={refreshVersion} />
 
-        <RegionalTransport loading={manualRefreshBusy} refreshLabel={manualRefreshLabel} onRefresh={triggerManualRefresh} />
+        <RegionalTransport refreshVersion={refreshVersion} />
 
         <EnergyNews data={energyNews} onRequestTranslation={settings.githubToken && settings.live && settings.endpoint ? translateNewsItem : undefined} onCancelRun={cancelNewsRun} onTranslationStatusChange={setTranslationStatus} />
 
