@@ -11,8 +11,12 @@ const advice = {
   neutral: "Kicsi a különbség.",
 };
 
-export function SensorClimateHighlights({ data, clock, ventilation }: {
-  data: PersonalSensorData | null; clock: number; ventilation: Ventilation;
+function formatDewPoint(value: number | null) {
+  return value == null ? "Nincs friss adat" : `${formatNumber(value, 1)} °C`;
+}
+
+export function SensorClimateHighlights({ data, clock, indoorDewPoint, ventilation }: {
+  data: PersonalSensorData | null; clock: number; indoorDewPoint: number | null; ventilation: Ventilation;
 }) {
   const [pinned, setPinned] = useState(false);
   const [hover, setHover] = useState<"idle" | "active" | "dismissed">("idle");
@@ -26,10 +30,10 @@ export function SensorClimateHighlights({ data, clock, ventilation }: {
 
   return <div className="personal-sensor__highlights" aria-label="A friss mérésből számolt adatok">
     <details className="personal-sensor__highlight">
-      <summary><span>Harmatpont</span> <small>becslés</small> <strong>{dewPoint === null ? "—" : `${formatNumber(dewPoint, 1)} °C`}</strong></summary>
+      <summary><span>Harmatpont</span> <small>becslés</small> <strong>{dewPoint === null ? "—" : formatDewPoint(dewPoint)}</strong></summary>
       <div className="personal-sensor__highlight-content">
-        <p>A hőmérséklet, amelyre lehűlve a levegő telítetté válik. A saját szenzor hőmérsékletéből és relatív páratartalmából becsüljük; a felületek hőmérséklete nélkül ez nem jelzi biztosan a páralecsapódást.</p>
-        {dewPoint === null && <p>Most nincs friss, közel egyidejű hőmérséklet- és páramérés.</p>}
+        <p>Kint: <strong>{formatDewPoint(dewPoint)}</strong> · Kisház: <strong>{formatDewPoint(indoorDewPoint)}</strong></p>
+        <p>A harmatpont az a hőmérséklet, amelyre lehűlve a levegő telítetté válik. Kint a BME280, a Kisházban a Govee hőmérsékletéből és relatív páratartalmából becsüljük. A felületek hőmérséklete nélkül ez nem jelzi biztosan a páralecsapódást.</p>
       </div>
     </details>
     {twins.length ? <div className="personal-sensor__highlight personal-sensor__twins"

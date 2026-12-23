@@ -8,7 +8,7 @@ import type { PeriodKey } from "../../types";
 import { usePeriodSelection } from "../../usePeriodSelection";
 import { batterySensorPoints, goveeSensorPoints, recentSensorTrend, sensorChartData, sensorMetricGroup, thermostatSensorPoints } from "./sensorData";
 import { PersonalSensorPlot } from "./PersonalSensorPlot";
-import { SensorGroupPicker } from "./SensorGroupPicker";
+import { personalSensorGroups, SensorGroupPicker } from "./SensorGroupPicker";
 import { useSensorFilters } from "./useSensorFilters";
 import { SensorClimateHighlights } from "./SensorClimateHighlights";
 import { absoluteHumidityPoints, currentHumidity } from "./humidity";
@@ -64,11 +64,11 @@ export function PersonalSensor({ sensor }: { sensor: PersonalSensorFeed }) {
   const { data, clock, message } = sensor;
   const selection = usePeriodSelection();
   const { period, anchor, customStart, customEnd } = selection;
-  const { group, setGroup, hidden, toggleMetric } = useSensorFilters();
+  const { group, setGroup, hidden, toggleMetric } = useSensorFilters(personalSensorGroups[0].key);
   const [openInfo, setOpenInfo] = useState<SensorMetric | null>(null);
   const isTemperatureView = group === "temperature";
   const isAbsolute = group === "absoluteHumidity";
-  const { readings, ventilation } = currentHumidity(data, clock);
+  const { readings, indoorDewPoint, ventilation } = currentHumidity(data, clock);
   const chart = useMemo(() => sensorChartData(
     isAbsolute ? absoluteHumidityPoints(data?.points ?? [], "absoluteHumidity", clock) : data?.points ?? [],
     period, anchor, customStart, customEnd, clock), [isAbsolute, data, period, anchor, customStart, customEnd, clock]);
@@ -136,10 +136,10 @@ export function PersonalSensor({ sensor }: { sensor: PersonalSensorFeed }) {
       </div>
     </div>
     {(message || data?.error) && <p className="personal-sensor__message" role="status">{message || "A forrás nem válaszolt teljesen; a korábban rögzített mérések láthatók."}</p>}
-    <SensorClimateHighlights data={data} clock={clock} ventilation={message ? null : ventilation} />
+    <SensorClimateHighlights data={data} clock={clock} indoorDewPoint={indoorDewPoint} ventilation={message ? null : ventilation} />
     <div className="personal-sensor__chart-head">
       <h3>{CHART_TITLES[group]} alakulása</h3>
-      <SensorGroupPicker group={group} onSelect={(next) => { setGroup(next); setOpenInfo(null); }} />
+      <SensorGroupPicker groups={personalSensorGroups} group={group} onSelect={(next) => { setGroup(next); setOpenInfo(null); }} />
     </div>
     <PersonalSensorPlot key={`${group}:${period}:${chart.start}:${chart.end}`} period={period} anchor={anchor}
       bounds={chart} resolution={chart.resolution} group={group} visible={visible} series={series} hasBridgedGaps={hasBridgedGaps} />

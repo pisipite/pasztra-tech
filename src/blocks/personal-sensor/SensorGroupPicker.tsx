@@ -2,14 +2,14 @@ import { useId } from "react";
 import type { SensorPlotGroup } from "./sensorPlot";
 
 const drop = <path d="M12 2C10 5 4.5 10 4.5 14.5a7.5 7.5 0 0 0 15 0C19.5 10 14 5 12 2Z" />;
-const groups = [
-  {
-    key: "particulate", label: "Szálló por", short: "PM",
-    icon: <>
-      <circle cx="7" cy="7" r="3" /><circle cx="17.5" cy="10.5" r="2" /><circle cx="10.5" cy="17" r="3.5" />
-      <path d="M15 4h.1M3 14h.1M19 18h.1" strokeWidth="2.8" />
-    </>,
-  },
+const particulate = {
+  key: "particulate", label: "Szálló por", short: "PM",
+  icon: <>
+    <circle cx="7" cy="7" r="3" /><circle cx="17.5" cy="10.5" r="2" /><circle cx="10.5" cy="17" r="3.5" />
+    <path d="M15 4h.1M3 14h.1M19 18h.1" strokeWidth="2.8" />
+  </>,
+} as const;
+const climateGroups = [
   {
     key: "temperature", label: "Hőmérséklet", short: "°C",
     icon: <>
@@ -35,8 +35,12 @@ const groups = [
   },
 ] as const;
 
-export function SensorGroupPicker({ group, onSelect, label = "Mérési adat típusa" }: {
+export const personalSensorGroups = [...climateGroups, particulate] as const;
+const regionalGroups = [particulate, ...climateGroups];
+
+export function SensorGroupPicker({ group, onSelect, groups = regionalGroups, label = "Mérési adat típusa" }: {
   group: SensorPlotGroup; onSelect: (group: SensorPlotGroup) => void; label?: string;
+  groups?: readonly (typeof regionalGroups)[number][];
 }) {
   const name = useId();
   return <div className="personal-sensor__picker" role="radiogroup" aria-label={label}>

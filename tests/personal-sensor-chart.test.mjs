@@ -16,9 +16,9 @@ async function moduleUrl(path, replacements) {
 }
 const timeUrl = new URL("../shared/timeZone.mjs", import.meta.url).href;
 const climateUrl = new URL("../shared/climateValidity.mjs", import.meta.url).href;
-const { absoluteHumidityPoints, currentHumidity } = await import(await moduleUrl("../src/blocks/personal-sensor/humidity.ts", {
-  "../../../shared/climateInsights.mjs": new URL("../shared/climateInsights.mjs", import.meta.url).href,
-}));
+const insightsUrl = new URL("../shared/climateInsights.mjs", import.meta.url).href;
+const humidityUrl = await moduleUrl("../src/blocks/personal-sensor/humidity.ts", { "../../../shared/climateInsights.mjs": insightsUrl });
+const { absoluteHumidityPoints, currentHumidity } = await import(humidityUrl);
 const dateUrl = await moduleUrl("../src/dateUtils.ts", { "./timeZone": timeUrl });
 const sensorUrl = await moduleUrl("../src/blocks/personal-sensor/sensorData.ts", {
   "../../timeZone": timeUrl, "../../dateUtils": dateUrl, "../../../shared/climateValidity.mjs": climateUrl,
@@ -27,11 +27,15 @@ const { currentTemperatures, sensorChartData, recentSensorTrend, thermostatSenso
 const plotHelpers = await moduleUrl("../src/blocks/personal-sensor/sensorPlot.ts", {});
 const { closestSensorPoint, finishSensorGesture, moveSensorGesture, panSensorPlot, sensorValueAxis, startSensorGesture, timeAt, zoomSensorPlot } = await import(plotHelpers);
 const jsxModules = { "react": import.meta.resolve("react"), "react/jsx-runtime": import.meta.resolve("react/jsx-runtime") };
-const { SensorGroupPicker } = await import(await moduleUrl("../src/blocks/personal-sensor/SensorGroupPicker.tsx", jsxModules));
+const { SensorGroupPicker, personalSensorGroups } = await import(await moduleUrl("../src/blocks/personal-sensor/SensorGroupPicker.tsx", jsxModules));
+const formatUrl = await moduleUrl("../src/formatUtils.ts", { "./timeZone": timeUrl });
+const { SensorClimateHighlights } = await import(await moduleUrl("../src/blocks/personal-sensor/SensorClimateHighlights.tsx", {
+  ...jsxModules, "./humidity": humidityUrl, "../../../shared/climateInsights.mjs": insightsUrl, "../../formatUtils": formatUrl,
+}));
 const { PersonalSensorPlot, SensorReadoutFields } = await import(await moduleUrl("../src/blocks/personal-sensor/PersonalSensorPlot.tsx", {
   ...jsxModules,
   "../../components/AtlasPlot": await moduleUrl("../src/components/AtlasPlot.tsx", jsxModules),
-  "../../formatUtils": await moduleUrl("../src/formatUtils.ts", { "./timeZone": timeUrl }),
+  "../../formatUtils": formatUrl,
   "../../timeZone": timeUrl, "./sensorData": sensorUrl, "./sensorPlot": plotHelpers,
 }));
 const points = [
@@ -68,6 +72,25 @@ test("ventilation compares dew points, not relative humidity, and skips unreliab
   const incomplete = currentHumidity({ ...data, latest: { ...data.latest, humidity: { value: 90, timestamp: date(8) } } }, now);
   assert.equal(incomplete.readings.absoluteHumidity, undefined);
   assert.equal(incomplete.ventilation, null);
+});
+
+test("the dew point dropdown shows the Kisház estimate independently of outdoor readings", () => {
+  const date = (minutes) => new Date(now - minutes * 60_000).toISOString();
+  const inside = { temperature: 20, humidity: 50, timestamp: date(5) };
+  const data = { status: "unavailable", latest: {}, govee: { status: "ok", points: [inside] } };
+  const render = (snapshot) => renderToStaticMarkup(createElement(SensorClimateHighlights, {
+    data: snapshot, clock: now, ...currentHumidity(snapshot, now),
+  })).split("</details>")[0];
+  assert.equal(currentHumidity(data, now).ventilation, null);
+  assert.match(render(data), /Kint: <strong>Nincs friss adat<\/strong> · Kisház: <strong>9,3 °C/);
+  const check = (point, status = "ok") => render({ ...data, govee: { status, points: [point] } });
+  assert.match(check({ ...inside, temperature: 0, humidity: 100 }), /Kisház: <strong>0(?:,0)? °C/);
+  for (const timestamp of [date(46), date(-1)]) {
+    assert.match(check({ ...inside, timestamp }), /Kisház: <strong>Nincs friss adat/);
+  }
+  assert.match(check(inside, "stale"), /Kisház: <strong>Nincs friss adat/);
+  assert.match(render({ latest: { temperature: { value: 20, timestamp: date(1) }, humidity: { value: 50, timestamp: date(1) } } }),
+    /Kint: <strong>9,3 °C<\/strong> · Kisház: <strong>Nincs friss adat/);
 });
 
 test("the cover uses the temperature and clock from each source without treating absence as zero", () => {
@@ -350,6 +373,18 @@ test("the readout keeps a separate cell for each series, even when a value is mi
   const monthly = renderToStaticMarkup(createElement(SensorReadoutFields, { point, visible, period: "month", resolution: "day" }));
   assert.match(monthly, /min\. -2,5 °C<\/span><span>max\. 12,4 °C/);
   assert.match(monthly, /Nincs mérés<\/strong><div class="personal-sensor__readout-range"><\/div>/);
+});
+
+test("personal readings open with temperature; the regional picker keeps dust first", () => {
+  const order = (group, groups) => {
+    const markup = renderToStaticMarkup(createElement(SensorGroupPicker, { group, groups, onSelect: () => {} }));
+    const inputs = markup.match(/<input[^>]+>/g);
+    assert.match(inputs[0], /checked/);
+    return inputs.map((input) => input.match(/value="([^"]+)"/)[1]);
+  };
+  assert.deepEqual(order(personalSensorGroups[0].key, personalSensorGroups),
+    ["temperature", "humidity", "absoluteHumidity", "pressure", "particulate"]);
+  assert.equal(order("particulate")[0], "particulate");
 });
 
 test("the sensor picker has five named options, each selecting a single group of compatible measurements", () => {

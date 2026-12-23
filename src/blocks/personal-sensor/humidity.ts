@@ -34,20 +34,20 @@ export function currentHumidity(data: PersonalSensorData | null, now: number) {
     ? measurement(temperature.value, humidity.value, temperature.timestamp, now) : undefined;
   const inside = indoor && measurement(indoor.temperature, indoor.humidity, indoor.timestamp, now);
   const readings = { absoluteHumidity: outside, goveeAbsoluteHumidity: inside };
+  const indoorDewPoint = indoor && inside && data?.govee?.status === "ok" && now - Date.parse(inside.timestamp) <= 45 * 60_000
+    ? dewPointC(indoor.temperature, indoor.humidity) : null;
 
-  if (!outside || !inside || !temperature || !humidity || !indoor || data?.status !== "ok"
-    || data.govee?.status !== "ok" || now - Date.parse(outside.timestamp) > 30 * 60_000
-    || now - Date.parse(inside.timestamp) > 45 * 60_000
+  if (!outside || !inside || !temperature || !humidity || indoorDewPoint == null || data?.status !== "ok"
+    || now - Date.parse(outside.timestamp) > 30 * 60_000
     || Math.abs(Date.parse(outside.timestamp) - Date.parse(inside.timestamp)) > maxComparisonMinutes * 60_000) {
-    return { readings, ventilation: null };
+    return { readings, indoorDewPoint, ventilation: null };
   }
 
   // At similar air pressure, the lower dew point identifies drier air even
   // if the temperatures differ. The deadband is a UI heuristic, not a limit.
   const outdoorDewPoint = dewPointC(temperature.value, humidity.value);
-  const indoorDewPoint = dewPointC(indoor.temperature, indoor.humidity);
-  if (outdoorDewPoint == null || indoorDewPoint == null) return { readings, ventilation: null };
+  if (outdoorDewPoint == null) return { readings, indoorDewPoint, ventilation: null };
   const difference = indoorDewPoint - outdoorDewPoint;
   const effect = difference >= ventilationThresholdC ? "dry" : difference <= -ventilationThresholdC ? "humidify" : "neutral";
-  return { readings, ventilation: { effect, outdoorDewPoint, indoorDewPoint } } as const;
+  return { readings, indoorDewPoint, ventilation: { effect, outdoorDewPoint, indoorDewPoint } } as const;
 }
