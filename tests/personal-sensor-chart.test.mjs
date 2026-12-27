@@ -29,6 +29,9 @@ const plotHelpers = await moduleUrl("../src/blocks/personal-sensor/sensorPlot.ts
 });
 const { closestSensorPoint, finishSensorGesture, moveSensorGesture, panSensorPlot, sensorPlotSeries, sensorValueAxis, startSensorGesture, timeAt, zoomSensorPlot } = await import(plotHelpers);
 const jsxModules = { "react": import.meta.resolve("react"), "react/jsx-runtime": import.meta.resolve("react/jsx-runtime") };
+const csvUrl = await moduleUrl("../src/chartCsv.ts", { "./timeZone": timeUrl });
+const { csvColumn, chartCsvText } = await import(csvUrl);
+const buttonUrl = await moduleUrl("../src/components/ChartCsvButton.tsx", { ...jsxModules, "../chartCsv": csvUrl });
 const { SensorGroupPicker, personalSensorGroups } = await import(await moduleUrl("../src/blocks/personal-sensor/SensorGroupPicker.tsx", jsxModules));
 const formatUrl = await moduleUrl("../src/formatUtils.ts", { "./timeZone": timeUrl });
 const { SensorClimateHighlights } = await import(await moduleUrl("../src/blocks/personal-sensor/SensorClimateHighlights.tsx", {
@@ -36,6 +39,7 @@ const { SensorClimateHighlights } = await import(await moduleUrl("../src/blocks/
 }));
 const { PersonalSensorPlot, SensorReadoutFields } = await import(await moduleUrl("../src/blocks/personal-sensor/PersonalSensorPlot.tsx", {
   ...jsxModules,
+  "../../components/ChartCsvButton": buttonUrl, "../../chartCsv": csvUrl,
   "../../components/AtlasPlot": await moduleUrl("../src/components/AtlasPlot.tsx", jsxModules),
   "../../formatUtils": formatUrl,
   "../../timeZone": timeUrl, "./sensorData": sensorUrl, "./sensorPlot": plotHelpers,
@@ -48,6 +52,19 @@ const points = [
 ];
 const anchor = calendarDate(2026, 10, 30, 12);
 const now = Date.parse("2026-10-30T13:00:00Z");
+
+test("chart CSV aligns visible columns by actual instant, including the repeated Sofia hour", () => {
+  const first = "2026-10-25T00:15:00Z", second = "2026-10-25T01:15:00Z";
+  const value = (p) => p.value;
+  const contents = chartCsvText([
+    csvColumn("T (°C)", [{ timestamp: second, value: -1.25 }, { timestamp: first, value: 0 }], value),
+    csvColumn('Pára; "mért" (%)', [{ timestamp: second, value: NaN }, { timestamp: first, value: 84.5 }], value),
+    csvColumn("Akku (%)", [{ timestamp: "2026-10-25T00:16:00Z", value: 47 }], value),
+  ]);
+  assert.equal(contents, '\uFEFFIdőpont (bolgár idő);UTC-eltolás;T (°C);"Pára; ""mért"" (%)";Akku (%)\r\n'
+    + '2026-10-25 03:15:00;GMT+03:00;0;84,5;\r\n2026-10-25 03:16:00;GMT+03:00;;;47\r\n'
+    + '2026-10-25 03:15:00;GMT+02:00;-1,25;;\r\n');
+});
 
 test("ventilation compares dew points, not relative humidity, and skips unreliable pairs", () => {
   const date = (minutes) => new Date(now - minutes * 60_000).toISOString();
@@ -420,8 +437,8 @@ test("turning off the last curve is different from having no measurements", () =
   assert.match(render([{ key: "pressure", label: "Légnyomás", unit: "hPa" }]), /nincs mért adat/);
 });
 
-test("outdoor temperature and RH bridge only missing intervals between real observations", () => {
-  for (const [key, unit] of [["temperature", "°C"], ["humidity", "%"]]) {
+test("outdoor temperature, RH and pressure bridge only missing intervals between real observations", () => {
+  for (const [key, unit] of [["temperature", "°C"], ["humidity", "%"], ["pressure", "hPa"]]) {
     const readings = ["10:00", "10:10", "10:30"].map((hhmm, i) => ({
       timestamp: `2026-10-30T${hhmm}:00Z`, [key]: i + 1,
     }));

@@ -19,6 +19,10 @@ A `.github/workflows/deploy-pages.yml` neve a kézi frissítőgomb miatt változ
 
 ### Gyors frissítési útvonalak
 
+Az éles gyűjtés az óra 17., 37. és 57. percére van ütemezve, a böngészőt nem kell nyitva tartani. Megnyitott oldalon a Saját szenzor percenként, az Energiafolyam és az Előrejelzés alapbeállítással ötpercenként olvassa újra a közzétett adatfájlt. A helyi Vite szerver a saját szenzort induláskor és ötpercenként gyűjti.
+
+Az Energiafolyam, az Előrejelzés és a Saját szenzor CSV-gombja a **megjelenített nézetet** menti: csak a kiválasztott időszakot és látható sorozatokat, a szenzornál a nagyítási ablakon belül. A CSV UTF-8-as, pontosvesszővel tagolt, tizedesvesszős; bolgár időpontot és UTC-eltolást tartalmaz. Az adathiány üres cella, a szaggatott átkötés nem új mérés.
+
 - **Kódváltozás:** automatikus tesztek és TypeScript/Vite build → védett előzmények visszaállítása → adatgyűjtés → Cloudflare-közzététel.
 - **Adatfrissítés:** kész oldal és védett előzmények visszaállítása → adatgyűjtés → JSON-fájlok cseréje → Cloudflare-közzététel. Változatlan kódnál nincs új build.
 - **Cikkfordítás:** kész oldal és hírfolyam visszaállítása → csak a kért cikk fordítása → Cloudflare-közzététel. Nem kér le újra híreket, szenzorokat vagy közlekedési adatokat.

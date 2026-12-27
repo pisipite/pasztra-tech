@@ -2,6 +2,8 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { smoothPath } from "../../chartUtils";
 import { AtlasArea, AtlasHatch, AtlasPlotFrame } from "../../components/AtlasPlot";
 import { BackToTop } from "../../components/BackToTop";
+import { ChartCsvButton } from "../../components/ChartCsvButton";
+import { csvColumn } from "../../chartCsv";
 import { formatFixedNumber, formatTime } from "../../formatUtils";
 import { dateKey, dayFraction, dayTicks, parseLocalDateTime } from "../../timeZone";
 import type { DashboardData, SolarForecastPoint } from "../../types";
@@ -121,6 +123,13 @@ export function SolarForecast({ data }: Props) {
         {active && <div className="forecast-tooltip"><strong>{formatTime(active.timestamp)}</strong><span>Várható <b>{formatFixedNumber(active.expectedPowerKw, 2)} kW</b></span><span>Besugárzás <b>{formatFixedNumber(active.irradianceWm2, 0)} W/m²</b></span><span>Felhőzet <b>{formatFixedNumber(active.cloudCoverPct, 0)}%</b></span><span>Csapadék <b>{active.precipitationProbabilityPct == null ? "–" : `${formatFixedNumber(active.precipitationProbabilityPct, 0)}%`}</b></span></div>}
       </div>
       <p className="chart-footnote">5 kWp rendszer · becsült 27° dőlés · dél–délnyugati tájolás</p>
+      <ChartCsvButton filename={`elorejelzes-${selectedDay.date}`} disabled={!selectedDay.points.length && !actualSegments.length} columns={() => [
+        csvColumn("Várható termelés (kW)", selectedDay.points, (p) => p.expectedPowerKw),
+        ...(actualSegments.length ? [csvColumn("Tényleges termelés (kW)", actual.filter((p) => Number.isFinite(p.value)), (p) => p.value)] : []),
+        csvColumn("Besugárzás (W/m²)", selectedDay.points, (p) => p.irradianceWm2),
+        csvColumn("Felhőzet (%)", selectedDay.points, (p) => p.cloudCoverPct),
+        csvColumn("Csapadék esélye (%)", selectedDay.points, (p) => p.precipitationProbabilityPct),
+      ]} />
       <p className="forecast-note">Az előrejelzés időjárási modellből készült becslés; a helyi hegyoldal árnyékolása eltérést okozhat.</p>
       <DataFreshness collectedAt={forecast.updatedAt} showObservation={false} note="Modellbecslés, nem mérés; a szaggatott vonal a jövőre is kiterjed." />
       <ForecastSource demo={data.source === "demo"} />

@@ -11,6 +11,8 @@ import { formatFixedNumber, formatNumber } from "../../formatUtils";
 import type { BatteryTemperaturePoint, DashboardData, EnergyChartPoint, PeriodKey } from "../../types";
 import { ENERGY_SOURCE_COLORS } from "../../config/energyColors";
 import { BackToTop } from "../../components/BackToTop";
+import { ChartCsvButton } from "../../components/ChartCsvButton";
+import { csvColumn } from "../../chartCsv";
 
 type Props = {
   data: DashboardData;
@@ -378,6 +380,12 @@ export function EnergyAnalytics({ data, period, anchor, customStart, customEnd, 
         ) : <div className="chart-empty"><strong>Nincs adat ebben az időszakban</strong><span>Válassz másik dátumot, vagy várd meg a következő adatfrissítést.</span></div>}
       </div>
       <div className="chart-footnotes">
+        <ChartCsvButton filename={`energiafolyam-${period}-${period === "custom" ? customStart + "_" + customEnd : dateKey(anchor)}-${stacked ? "forrasok" : "merleg"}`}
+          disabled={!lineSeries.length && !showBatteryChart} columns={() => [
+            ...lineSeries.map((s) => csvColumn(`${s.label} (${unit})`, points, s.value)),
+            ...(showBatterySoc ? [csvColumn("Akkutöltöttség (%)", socPoints, (p) => p.value)] : []),
+            ...(showBatteryTemperature ? [csvColumn("Akkuhőmérséklet (°C)", temperaturePoints, (p) => p.valueC)] : []),
+          ]} />
         <DataFreshness collectedAt={data.refreshedAt ?? data.updatedAt}
           observedAt={isLine ? latestObservation(points, (point) => Number.isFinite(point.pv) || Number.isFinite(point.load)) : undefined}
           observationLabel={isLine ? "Utolsó energiaminta" : "Mérési időpont"}

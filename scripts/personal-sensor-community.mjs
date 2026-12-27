@@ -25,10 +25,14 @@ export async function collectPersonalStation(station, now, read, previous, lastO
   const midnight = Date.parse(dayOf(now) + "T00:00:00Z");
   const last = Date.parse(lastObservationAt);
   const initial = Math.min(midnight - 7 * dayMs, Number.isFinite(last) ? last : midnight);
+  // Legacy BME exports were marked done after importing just temperature and RH.
+  const previousFields = previous?.fields ?? (id === source.climate.id ? ["temperature", "humidity"] : fields);
+  const replay = fields.some((field) => !previousFields.includes(field));
+  const priorStart = Date.parse(previous?.since) || Date.parse(dayOf(initial));
   const start = Math.max(midnight - (source.retentionDays - 1) * dayMs,
-    Date.parse(previous?.since) || Date.parse(dayOf(initial)));
+    replay ? Math.min(priorStart, Date.parse(dayOf(initial))) : priorStart);
   const since = dayOf(start);
-  const days = Object.fromEntries(Object.entries(previous?.days ?? {}).filter(([day]) => day >= since && day < dayOf(now)));
+  const days = Object.fromEntries(Object.entries(replay ? {} : previous?.days ?? {}).filter(([day]) => day >= since && day < dayOf(now)));
   const pending = [];
   for (let time = midnight - dayMs; time >= start; time -= dayMs) {
     const day = dayOf(time);
@@ -50,5 +54,5 @@ export async function collectPersonalStation(station, now, read, previous, lastO
       return [];
     }
   }));
-  return { live: await liveTask, archived: archives.flat(), state: { since, days } };
+  return { live: await liveTask, archived: archives.flat(), state: { since, days, fields } };
 }

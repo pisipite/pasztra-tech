@@ -2161,6 +2161,9 @@ section[id] { scroll-margin-top: 76px; }
 .chart-footnote, .chart-footnotes .data-freshness, .chart-footnotes .data-quality-note { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .chart-footnotes .data-quality-note { padding: 0; border: 0; background: transparent; }
 .chart-footnote { margin: 9px 0 0; }
+.chart-csv-action { display: flex; justify-content: flex-end; padding: 4px 8px; }
+.chart-csv-action button { color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 4px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.chart-csv-action button:disabled { opacity: .45; cursor: default; }
 .planner-assumptions { grid-column: 1 / -1; }
 .chart-view-switch { display: flex; flex-wrap: wrap; gap: 8px; margin: 15px 0 9px; }
 .chart-view-switch button { padding: 9px 13px; border: 1px solid var(--poster-deep); border-radius: 6px; color: var(--poster-deep); background: transparent; cursor: pointer; font: 600 12px "Manrope", sans-serif; }

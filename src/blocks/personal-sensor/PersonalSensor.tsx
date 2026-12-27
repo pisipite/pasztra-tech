@@ -140,7 +140,7 @@ export function PersonalSensor({ sensor }: { sensor: PersonalSensorFeed }) {
       <h3>{CHART_TITLES[group]} alakulása</h3>
       <SensorGroupPicker groups={personalSensorGroups} group={group} onSelect={(next) => { setGroup(next); setOpenInfo(null); }} />
     </div>
-    <PersonalSensorPlot key={`${group}:${period}:${chart.start}:${chart.end}`} period={period} anchor={anchor}
+    <PersonalSensorPlot csvEnabled key={`${group}:${period}:${chart.start}:${chart.end}`} period={period} anchor={anchor}
       bounds={chart} resolution={chart.resolution} group={group} visible={visible} series={series} hasBridgedGaps={hasBridgedGaps} />
     <div className="personal-sensor__metrics" role="group" aria-label="Adatsorok be- és kikapcsolása">
       {metricCards.map((metric) => {

@@ -61,21 +61,22 @@ test("the outdoor BME uses its own live readings and archive even when Madavi is
   const root = await mkdtemp(join(tmpdir(), "personal-bme-"));
   const day = "2026-10-29";
   const options = { historyFile: join(root, "history.json"), outputFile: join(root, "public.json"), thermostat: { env: {} } };
-  await writeFile(options.historyFile, JSON.stringify({ sensorId: chip, collection: { pmArchive: { since: day, days: { [day]: "done" } } } }));
+  const alreadyRead = { since: day, days: { [day]: "done" } };
+  await writeFile(options.historyFile, JSON.stringify({ sensorId: chip, collection: { pmArchive: alreadyRead, climateArchive: alreadyRead } }));
   const climateUrls = [];
   const bme = (time, values) => ({ ...pmPacket(time, values), sensor: { id: 101312, sensor_type: { name: "BME280" } } });
   let recover = false;
   const fetchImpl = async (url) => {
     if (url.pathname === "/airrohr/v1/sensor/101312/") return Response.json([
-      bme("2026-10-30 20:05:12", { temperature: "0", humidity: "85.09", pressure: "92700", P1: "400" }),
+      bme("2026-10-30 20:05:12", { temperature: "0", humidity: "85.09", pressure: "92700", pressure_at_sealevel: "102500", P1: "400" }),
       bme("2026-10-30 20:06:00", { temperature: "", humidity: "101" }),
       bme("2026-10-30 21:00:00", { temperature: "42", humidity: "90" }),
       pmPacket("2026-10-30 20:06:10", { temperature: "50" }),
     ]);
     if (url.pathname === `/${day}/${day}_bme280_sensor_101312.csv`) {
       climateUrls.push(url.pathname);
-      return new Response("sensor_id;sensor_type;lat;lon;timestamp;temperature;humidity\n"
-        + "101312;BME280;42.128;23.224;2026-10-29T23:51:01;-2;80\n"
+      return new Response("sensor_id;sensor_type;lat;lon;timestamp;temperature;humidity;pressure\n"
+        + "101312;BME280;42.128;23.224;2026-10-29T23:51:01;-2;80;92635\n"
         + "101312;BME280;42.128;23.224;2026-10-29T23:56:30;;81\n"
         + "101311;SDS011;42.128;23.224;2026-10-29T23:59:00;99;99\n");
     }
@@ -87,7 +88,8 @@ test("the outdoor BME uses its own live readings and archive even when Madavi is
   assert.deepEqual(first.latest.temperature, { value: 0, timestamp: "2026-10-30T20:05:12.000Z" });
   assert.deepEqual(first.latest.humidity, { value: 85.09, timestamp: first.latest.temperature.timestamp });
   assert.equal(first.climateFresh, true);
-  assert.equal(first.latest.pressure, undefined);
+  assert.deepEqual(first.latest.pressure, { value: 927, timestamp: first.latest.temperature.timestamp });
+  assert.equal(first.points[0].pressure, 926.35, "replays archives completed by the temperature/RH-only collector");
   assert.equal(first.latest.pm10, undefined);
   assert.equal(first.points.length, 2);
   assert.equal(first.points[0].temperature, -2);

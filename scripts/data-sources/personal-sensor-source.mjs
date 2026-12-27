@@ -6,7 +6,7 @@ export const PERSONAL_SENSOR_SOURCE = Object.freeze({
   archiveBase: "https://api-rrd.madavi.de/",
   // Verified against this chip's Madavi times and values, not inferred from the chip ID.
   pm: { id: "101311", sensorType: "SDS011", fields: ["pm10", "pm25"] },
-  climate: { id: "101312", sensorType: "BME280", fields: ["temperature", "humidity"] },
+  climate: { id: "101312", sensorType: "BME280", fields: ["temperature", "humidity", "pressure"] },
   communityLiveBase: "https://data.sensor.community/airrohr/v1/sensor/",
   communityArchiveBase: "https://archive.sensor.community/",
   retentionDays: 730,

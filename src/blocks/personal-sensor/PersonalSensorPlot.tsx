@@ -1,5 +1,7 @@
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type PointerEvent } from "react";
 import { AtlasArea, AtlasHatch, AtlasPlotFrame } from "../../components/AtlasPlot";
+import { ChartCsvButton } from "../../components/ChartCsvButton";
+import { csvColumn } from "../../chartCsv";
 import { formatNumber } from "../../formatUtils";
 import type { observationSegments } from "../../observationQuality";
 import { dateKey, dateTimeFormatter, dayTicks } from "../../timeZone";
@@ -17,6 +19,7 @@ export type SensorPlotSeries = {
   bridgeGaps: boolean;
 };
 type Props = {
+  csvEnabled?: boolean;
   period: PeriodKey;
   anchor: Date;
   bounds: PlotWindow;
@@ -59,7 +62,7 @@ export function SensorReadoutFields({ point, period, resolution, visible }: Pick
   </dl>;
 }
 
-export function PersonalSensorPlot({ period, anchor, bounds, resolution, group, visible, series, hasBridgedGaps }: Props) {
+export function PersonalSensorPlot({ period, anchor, bounds, resolution, group, visible, series, hasBridgedGaps, csvEnabled }: Props) {
   const plotId = useId();
   const chartRef = useRef<HTMLDivElement>(null);
   const gesture = useRef<ReturnType<typeof startSensorGesture> | null>(null);
@@ -232,5 +235,16 @@ export function PersonalSensorPlot({ period, anchor, bounds, resolution, group, 
       </div>
       {pinned !== null && <button type="button" className="personal-sensor__unpin" aria-label="Kiválasztott mérés törlése" title="Kijelölés törlése" onClick={() => { setHovered(null); setPinned(null); }}>×</button>}
     </div>
+    {csvEnabled && <ChartCsvButton filename={`sajat-szenzor-${group}-${period}-${dateKey(view.start)}_${dateKey(view.end - 1)}`}
+      disabled={!shown.length} columns={() => {
+        const points = shown.map(({ point }) => point);
+        return visible.flatMap(({ key, label, unit }) => [
+          csvColumn(`${label}${resolution === "sample" ? "" : " · átlag"} (${unit})`, points, (p) => p[key]),
+          ...(period === "month" ? [
+            csvColumn(`${label} · minimum (${unit})`, points, (p) => p.ranges?.[key]?.min),
+            csvColumn(`${label} · maximum (${unit})`, points, (p) => p.ranges?.[key]?.max),
+          ] : []),
+        ]);
+      }} />}
   </div>;
 }
