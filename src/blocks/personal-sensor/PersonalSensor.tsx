@@ -118,8 +118,13 @@ export function PersonalSensor({ sensor }: { sensor: PersonalSensorFeed }) {
   const hasBridgedGaps = series.some(({ bridgeGaps, segments }) => bridgeGaps && segments.length > 1);
   const indoorTrend = thermostat?.status === "ok" ? recentSensorTrend(indoorPoints, "indoorTemperature", thermostatLatest, clock) : null;
   const batteryTrend = recentSensorTrend(batteryPoints, "batteryTemperature", batteryLatest, clock);
-  const lastUpdate = data?.updatedAt && Number.isFinite(Date.parse(data.updatedAt)) ? Date.parse(data.updatedAt) : NaN;
-  const fresh = Number.isFinite(lastUpdate) && clock - lastUpdate <= 30 * 60_000 && clock >= lastUpdate;
+  const statusKeys: OutdoorSensorMetric[] = isParticulate ? ["pm25", "pm10"] : group === "absoluteHumidity"
+    ? ["temperature", "humidity"] : [group];
+  const times = statusKeys.map((key) => Date.parse(data?.latest?.[key]?.timestamp ?? ""));
+  const freshCount = times.filter((time) => time <= clock && clock - time <= 30 * 60_000).length;
+  const fresh = freshCount === times.length;
+  const statusLabel = !data ? "Adatkapcsolat ellenőrzése" : fresh ? "Friss mérés" : freshCount ? "Részben friss mérés"
+    : times.some(Number.isFinite) ? "Korábbi mérés" : "Nincs mérés";
   const dailyLimit = dailyParticulate.pm10.dayStart === null ? pm10DailyLimit(dateParts(chart.start).year) : pm10LimitForDay(dailyParticulate.pm10.dayStart);
   const particulateRows = [
     { label: "PM2,5", result: dailyParticulate.pm25, referenceLabel: "WHO-ajánlás · 24 óra", reference: WHO_PM25_DAILY_GUIDELINE, note: "Nem jogszabályi határérték." },
@@ -128,14 +133,14 @@ export function PersonalSensor({ sensor }: { sensor: PersonalSensorFeed }) {
 
   return <article className="personal-sensor card" id="sajat-szenzor">
     <div className="section-header">
-      <div className="section-header__lead"><div className="section-kicker"><p className="eyebrow">Saját szenzor</p><BackToTop /></div><h2>Környezeti mérések</h2><p className="personal-sensor__status"><span className={fresh ? "is-fresh" : ""} />{data ? fresh ? "Friss mérés" : "Korábbi mérés" : "Adatkapcsolat ellenőrzése"} · {data?.sensorName ?? "SDS011 + BME280"}</p></div>
+      <div className="section-header__lead"><div className="section-kicker"><p className="eyebrow">Saját szenzor</p><BackToTop /></div><h2>Környezeti mérések</h2><p className="personal-sensor__status"><span className={fresh ? "is-fresh" : ""} />{statusLabel} · {data?.sensorName ?? "SDS011 + BME280"}</p></div>
       <div className="period-control-stack section-header__tools">
         <div className="period-tabs" role="tablist" aria-label="A szenzor időszaka">{PERIODS.map((item) => <button key={item.key} role="tab" aria-selected={period === item.key} className={period === item.key ? "active" : ""} onClick={() => selection.selectPeriod(item.key)}>{item.label}</button>)}</div>
         <div className="period-stepper"><button onClick={() => selection.step(-1)} aria-label="Előző időszak">←</button><strong>{periodLabel(period, anchor, customStart, customEnd)}</strong><button onClick={() => selection.step(1)} disabled={period !== "custom" && isCurrentPeriod(period, anchor)} aria-label="Következő időszak">→</button></div>
         {period === "custom" && <div className="custom-range period-control-stack__custom"><label><span>Kezdőnap</span><input type="date" value={customStart} max={customEnd} onChange={(event) => selection.setCustomRange(event.target.value, customEnd)} /></label><span aria-hidden="true">→</span><label><span>Zárónap</span><input type="date" value={customEnd} min={customStart} max={dateInputValue(new Date())} onChange={(event) => selection.setCustomRange(customStart, event.target.value)} /></label></div>}
       </div>
     </div>
-    {(message || data?.error) && <p className="personal-sensor__message" role="status">{message || "A forrás nem válaszolt teljesen; a korábban rögzített mérések láthatók."}</p>}
+    {(message || data?.error) && <p className="personal-sensor__message" role="status">{message || "Az adatkapcsolat részleges. A kártyák az egyes mérések saját időpontját mutatják."}</p>}
     <SensorClimateHighlights data={data} clock={clock} indoorDewPoint={indoorDewPoint} ventilation={message ? null : ventilation} />
     <div className="personal-sensor__chart-head">
       <h3>{CHART_TITLES[group]} alakulása</h3>

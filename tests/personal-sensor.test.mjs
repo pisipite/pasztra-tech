@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { strToU8, zipSync } from "fflate";
 import { fetchPersonalSensor, mergePersonalSensorPoints, parsePersonalSensorCsv, personalSensorArchivePaths } from "../scripts/personal-sensor.mjs";
+import { collectPersonalPm } from "../scripts/personal-sensor-pm.mjs";
 
 const chip = "esp8266-13753058";
 const header = "Time;SDS_P1;SDS_P2;BME280_temperature;BME280_humidity;BME280_pressure\n";
@@ -13,6 +14,73 @@ const todayPath = `data_csv/csv-files/2026-10-30/data-${chip}-2026-10-30.csv`;
 const zipPath = `data_csv/2026/09/data-${chip}-2026-09.zip`;
 const html = `<a href='${todayPath}'>today</a><a href='${zipPath}'>history</a><a href='https://bad.test/${todayPath}'>bad</a>`;
 const now = new Date("2026-10-30T20:08:00Z");
+
+const pmPacket = (timestamp, values, id = 101311) => ({
+  timestamp, sensor: { id, sensor_type: { name: "SDS011" } },
+  location: { country: "BG", indoor: 0, latitude: "42.128", longitude: "23.224" },
+  sensordatavalues: Object.entries(values).map(([value_type, value]) => ({ value_type, value })),
+});
+
+test("the personal chart gets real PM during a Madavi outage, then merges recovered data without duplicates", async () => {
+  const root = await mkdtemp(join(tmpdir(), "personal-pm-"));
+  const options = { historyFile: join(root, "history.json"), outputFile: join(root, "public.json"), thermostat: { env: {} } };
+  let recovered = false;
+  const fetchImpl = async (url) => {
+    if (url.hostname === "data.sensor.community") {
+      assert.equal(url.pathname, "/airrohr/v1/sensor/101311/");
+      return Response.json([
+        pmPacket("2026-10-30 20:05:12", { P1: "12.77", P2: "0" }),
+        pmPacket("2026-10-30 20:06:00", { P1: "", P2: "-1" }),
+        pmPacket("2026-10-30 20:07:00", { P1: "888" }, 101312),
+        pmPacket("2026-10-31 00:01:00", { P1: "999" }),
+      ]);
+    }
+    if (recovered && url.pathname === "/csvfiles.php") return new Response(`<a href='${todayPath}'>today</a>`);
+    if (recovered && url.pathname.endsWith(todayPath)) return new Response(csv);
+    throw new Error("offline");
+  };
+  const first = await fetchPersonalSensor(now, { ...options, fetchImpl });
+  assert.deepEqual(first.latest.pm25, { timestamp: "2026-10-30T20:05:12.000Z", value: 0 });
+  assert.equal(first.latest.pm10.value, 12.77);
+  assert.equal(first.latest.temperature, undefined);
+  assert.equal(first.points.length, 1);
+  recovered = true;
+  const next = await fetchPersonalSensor(now, { ...options, fetchImpl });
+  assert.deepEqual(next.latest.pm10, first.latest.pm10);
+  assert.deepEqual(next.latest.pm25, first.latest.pm25);
+  assert.equal(next.latest.temperature.value, 1.5);
+  assert.equal(next.points.length, 1);
+  const offline = await fetchPersonalSensor(new Date(now.getTime() + 3_600_000), { ...options, fetchImpl: async () => { throw Error("offline"); } });
+  assert.deepEqual(offline.points, next.points);
+  assert.equal(offline.updatedAt, next.updatedAt);
+});
+
+test("late PM archives retry after cooldown, fill only their station and UTC day, and never redownload a completed day", async () => {
+  const day = "2026-10-29";
+  const firstTry = new Date("2026-10-30T01:00:00Z");
+  const tried = [];
+  let available = false;
+  const read = async (url) => {
+    if (url.hostname === "data.sensor.community") return Response.json([]);
+    tried.push(url.pathname);
+    if (!available) throw Error("HTTP 404");
+    return new Response("sensor_id;sensor_type;lat;lon;timestamp;P1;P2\n"
+      + "101311;SDS011;42.128;23.224;2026-10-29T23:59:15;9;3.5\n"
+      + "101311;SDS011;42.128;23.224;2026-10-30T00:01:00;99;99\n"
+      + "99999;SDS011;42.128;23.224;2026-10-29T23:58:15;99;99\n");
+  };
+  const first = await collectPersonalPm(firstTry, read, { since: day, days: {} });
+  assert.deepEqual(first.archived, []);
+  available = true;
+  const early = await collectPersonalPm(new Date("2026-10-30T06:59:00Z"), read, first.state);
+  assert.deepEqual(early.archived, []);
+  assert.equal(tried.length, 1);
+  const late = await collectPersonalPm(now, read, early.state);
+  assert.deepEqual(late.archived, [{ timestamp: "2026-10-29T23:59:15.000Z", pm10: 9, pm25: 3.5 }]);
+  assert.equal(late.state.days[day], "done");
+  assert.deepEqual((await collectPersonalPm(now, read, late.state)).archived, []);
+  assert.deepEqual(tried, Array(2).fill("/2026-10-29/2026-10-29_sds011_sensor_101311.csv"));
+});
 
 test("SDS and BME values, UTC and pressure units are parsed without inventing zeros", () => {
   const rows = parsePersonalSensorCsv(csv);

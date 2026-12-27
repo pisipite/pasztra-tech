@@ -8,6 +8,7 @@ import { addCalendarDays, startOfDay } from "../shared/timeZone.mjs";
 import { sungrowDayHistoryDays } from "./sungrow-power.mjs";
 import { getWeatherTwins } from "./weather-twins.mjs";
 import { collectTuyaThermostat } from "./tuya-thermostat.mjs";
+import { collectPersonalPm } from "./personal-sensor-pm.mjs";
 
 const metrics = ["pm25", "pm10", "temperature", "humidity", "pressure"];
 const bucketMs = SOURCE.bucketMinutes * 60_000;
@@ -129,6 +130,9 @@ export async function fetchPersonalSensor(now = new Date(), options = {}) {
   const history = savedHistory?.sensorId === SOURCE.chipId ? savedHistory : null;
   const published = savedPublication?.sensorId === SOURCE.chipId ? savedPublication : null;
   const collections = [history?.points, published?.points];
+  const pmTask = collectPersonalPm(now, (url) => request(fetchImpl, url, Math.min(timeoutMs, 10_000)),
+    history?.collection?.pmArchive ?? published?.collection?.pmArchive,
+    history?.latest?.pm25?.timestamp ?? published?.latest?.pm25?.timestamp);
   const archiveChecks = { ...(published?.collection?.archiveChecks ?? {}), ...(history?.collection?.archiveChecks ?? {}) };
   let error = null;
   let fetched = 0;
@@ -171,7 +175,8 @@ export async function fetchPersonalSensor(now = new Date(), options = {}) {
   } catch (failure) {
     error = failure instanceof Error ? failure.message : "A szenzor archívuma nem érhető el.";
   }
-  const points = mergePersonalSensorPoints(collections, now);
+  const pm = await pmTask;
+  const points = mergePersonalSensorPoints([...collections, pm.archived, pm.live], now);
   const latest = {};
   for (const point of points) for (const key of metrics) {
     const timestamp = point.observedAt?.[key];
@@ -192,14 +197,14 @@ export async function fetchPersonalSensor(now = new Date(), options = {}) {
     ? { ...previousGovee, checkedAt: fetchedGovee.checkedAt, status: "stale" }
     : fetchedGovee ?? previousGovee;
   const result = {
-    source: "Madavi", sensorId: SOURCE.chipId, sensorName: SOURCE.name,
+    source: "Madavi + Sensor.Community", sensorId: SOURCE.chipId, sensorName: SOURCE.name,
     sourceUrl: new URL(`csvfiles.php?sensor=${encodeURIComponent(SOURCE.chipId)}`, SOURCE.archiveBase).href,
     checkedAt: now.toISOString(), updatedAt,
     status: !points.length ? "unavailable" : error || !fresh ? "stale" : "ok",
     error, bucketMinutes: SOURCE.bucketMinutes, latest, points, weatherTwins,
     ...(thermostat ? { thermostat: thermostat.snapshot } : {}),
     ...(govee ? { govee } : {}),
-    collection: { archiveChecks },
+    collection: { archiveChecks, pmArchive: pm.state },
   };
   await Promise.all([mkdir(dirname(historyFile), { recursive: true }), mkdir(dirname(outputFile), { recursive: true })]);
   const thermostatArchive = thermostat?.archive ?? savedHistory?.thermostatArchive;
@@ -212,7 +217,7 @@ export async function fetchPersonalSensor(now = new Date(), options = {}) {
     writeFile(historyFile, `${JSON.stringify(archived)}\n`),
     writeFile(outputFile, `${JSON.stringify(publication)}\n`),
   ]);
-  console.log(`Saját szenzor: ${fetched} beolvasott mérés, ${points.length} tárolt idősáv; ${result.status}.`);
+  console.log(`Saját szenzor: Madavi: ${fetched} mérés; Sensor.Community PM: ${pm.live.length} élő, ${pm.archived.length} archív mérés; ${points.length} tárolt idősáv; ${result.status}.`);
   return publication;
 }
 

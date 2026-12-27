@@ -89,7 +89,10 @@ export function parseAirQualityArchive(csv, expectedStation) {
     if (values[index.sensor_id] !== String(expectedStation.id)) continue;
     const latitude = numeric(values[index.lat]);
     const longitude = numeric(values[index.lon]);
-    if (!inRegion(latitude, longitude) || moved(expectedStation, latitude, longitude)) continue;
+    // The local SDS011 is pinned by station ID and type, without storing home coordinates.
+    if (expectedStation.sensorType && columns.includes("sensor_type")
+      && values[index.sensor_type]?.toLowerCase() !== expectedStation.sensorType.toLowerCase()) continue;
+    if (!inRegion(latitude, longitude) || (expectedStation.latitude != null && moved(expectedStation, latitude, longitude))) continue;
     const point = measurement(values[index.timestamp], (key) => values[index[fields[key]]], "Pa");
     if (point) points.push(point);
   }
