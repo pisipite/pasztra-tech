@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState, type CSSProperties } from "react";
 import { BackToTop } from "../../components/BackToTop";
 import { dateInputValue, isCurrentPeriod, periodLabel } from "../../dateUtils";
 import { formatNumber } from "../../formatUtils";
-import { connectedSampleGap, observationSegments } from "../../observationQuality";
+import { sensorPlotSeries } from "./sensorPlot";
 import { dateParts, dateTimeFormatter } from "../../timeZone";
 import type { PeriodKey } from "../../types";
 import { usePeriodSelection } from "../../usePeriodSelection";
@@ -108,13 +108,7 @@ export function PersonalSensor({ sensor }: { sensor: PersonalSensorFeed }) {
     indoorTemperature: indoorChart, goveeTemperature: goveeChart, goveeHumidity: goveeChart,
     goveeAbsoluteHumidity: goveeChart, batteryTemperature: batteryChart,
   };
-  const series = visible.map(({ key, color }) => {
-    const { data: points, gapMs, resolution } = chartByMetric[key] ?? chart;
-    const bridgeGaps = key === "indoorTemperature" || key === "goveeTemperature" || key === "goveeHumidity" || isAbsolute;
-    const maxGap = resolution !== "sample" ? gapMs : key === "batteryTemperature" ? connectedSampleGap(points, 5 * 60_000, 15 * 60_000)
-      : bridgeGaps && key !== "absoluteHumidity" ? 30 * 60_000 : gapMs;
-    return { key, color, data: points, segments: observationSegments(points, (point) => point[key], maxGap), bridgeGaps };
-  });
+  const series = visible.map(({ key, color }) => sensorPlotSeries(key, color, chartByMetric[key] ?? chart));
   const hasBridgedGaps = series.some(({ bridgeGaps, segments }) => bridgeGaps && segments.length > 1);
   const indoorTrend = thermostat?.status === "ok" ? recentSensorTrend(indoorPoints, "indoorTemperature", thermostatLatest, clock) : null;
   const batteryTrend = recentSensorTrend(batteryPoints, "batteryTemperature", batteryLatest, clock);

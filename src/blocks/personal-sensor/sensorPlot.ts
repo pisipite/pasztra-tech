@@ -1,5 +1,18 @@
+import { connectedSampleGap, observationSegments } from "../../observationQuality";
+import type { SensorChart } from "./sensorData";
+import type { SensorMetric } from "./types";
+
 export type SensorPlotGroup = "particulate" | "temperature" | "humidity" | "absoluteHumidity" | "pressure";
 export type PlotWindow = { start: number; end: number };
+
+export function sensorPlotSeries(key: SensorMetric, color: string, { data, gapMs, resolution }: SensorChart) {
+  const indoor = key === "indoorTemperature" || key === "goveeTemperature" || key === "goveeHumidity" || key === "goveeAbsoluteHumidity";
+  const bridgeGaps = indoor || key === "temperature" || key === "humidity" || key === "absoluteHumidity";
+  // Outdoor measurements use 10-minute slots: one missed slot already needs a dashed link.
+  const maxGap = resolution !== "sample" ? gapMs : key === "batteryTemperature" ? connectedSampleGap(data, 5 * 60_000, 15 * 60_000)
+    : indoor ? 30 * 60_000 : gapMs;
+  return { key, color, data, segments: observationSegments(data, (point) => point[key], maxGap), bridgeGaps };
+}
 
 const maxZoom = 32;
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));

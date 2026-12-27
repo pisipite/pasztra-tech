@@ -24,8 +24,10 @@ const sensorUrl = await moduleUrl("../src/blocks/personal-sensor/sensorData.ts",
   "../../timeZone": timeUrl, "../../dateUtils": dateUrl, "../../../shared/climateValidity.mjs": climateUrl,
 });
 const { currentTemperatures, sensorChartData, recentSensorTrend, thermostatSensorPoints, goveeSensorPoints, batterySensorPoints, sensorChartReadout, sensorMetricGroup, temperatureSlotReadout } = await import(sensorUrl);
-const plotHelpers = await moduleUrl("../src/blocks/personal-sensor/sensorPlot.ts", {});
-const { closestSensorPoint, finishSensorGesture, moveSensorGesture, panSensorPlot, sensorValueAxis, startSensorGesture, timeAt, zoomSensorPlot } = await import(plotHelpers);
+const plotHelpers = await moduleUrl("../src/blocks/personal-sensor/sensorPlot.ts", {
+  "../../observationQuality": await moduleUrl("../src/observationQuality.ts", {}),
+});
+const { closestSensorPoint, finishSensorGesture, moveSensorGesture, panSensorPlot, sensorPlotSeries, sensorValueAxis, startSensorGesture, timeAt, zoomSensorPlot } = await import(plotHelpers);
 const jsxModules = { "react": import.meta.resolve("react"), "react/jsx-runtime": import.meta.resolve("react/jsx-runtime") };
 const { SensorGroupPicker, personalSensorGroups } = await import(await moduleUrl("../src/blocks/personal-sensor/SensorGroupPicker.tsx", jsxModules));
 const formatUrl = await moduleUrl("../src/formatUtils.ts", { "./timeZone": timeUrl });
@@ -416,6 +418,24 @@ test("turning off the last curve is different from having no measurements", () =
   }));
   assert.match(render([]), /Minden görbe ki van kapcsolva/);
   assert.match(render([{ key: "pressure", label: "Légnyomás", unit: "hPa" }]), /nincs mért adat/);
+});
+
+test("outdoor temperature and RH bridge only missing intervals between real observations", () => {
+  for (const [key, unit] of [["temperature", "°C"], ["humidity", "%"]]) {
+    const readings = ["10:00", "10:10", "10:30"].map((hhmm, i) => ({
+      timestamp: `2026-10-30T${hhmm}:00Z`, [key]: i + 1,
+    }));
+    const chart = sensorChartData(readings, "day", anchor, "", "", now);
+    const line = sensorPlotSeries(key, "blue", chart);
+    assert.deepEqual(line.segments.map((seg) => seg.map((p) => p.value)), [[1, 2], [3]]);
+    const html = renderToStaticMarkup(createElement(PersonalSensorPlot, {
+      period: "day", anchor, bounds: chart, resolution: chart.resolution, group: key,
+      visible: [{ key, label: key, unit }], series: [line], hasBridgedGaps: line.bridgeGaps,
+    }));
+    assert.equal((html.match(/<line[^>]*stroke="blue"[^>]*stroke-dasharray="5 4"/g) ?? []).length, 1);
+    assert.match(html, /<polyline[^>]*stroke="blue"/);
+    assert.equal(line.data.length, 3, "the dashed connector is not a measurement");
+  }
 });
 
 test("the idle chart shows zoom controls and reference labels without a measurement banner", () => {
