@@ -66,6 +66,8 @@ test("ventilation compares dew points, not relative humidity, and skips unreliab
   assert.equal(check({ humidity: 0 }), null);
   assert.equal(currentHumidity(data, now + 31 * 60_000).ventilation, null);
   assert.equal(currentHumidity({ ...data, status: "stale" }, now).ventilation, null);
+  assert.equal(currentHumidity({ ...data, status: "stale", climateFresh: true }, now).ventilation.effect, "dry");
+  assert.equal(currentHumidity({ ...data, status: "ok", climateFresh: false }, now).ventilation, null);
   assert.equal(currentHumidity({ ...data, govee: { ...data.govee, status: "stale" } }, now).ventilation, null);
   assert.equal(currentHumidity({ ...data, govee: undefined }, now).ventilation, null);
   assert.equal(currentHumidity(null, now).ventilation, null);

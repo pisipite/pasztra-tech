@@ -5,7 +5,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { strToU8, zipSync } from "fflate";
 import { fetchPersonalSensor, mergePersonalSensorPoints, parsePersonalSensorCsv, personalSensorArchivePaths } from "../scripts/personal-sensor.mjs";
-import { collectPersonalPm } from "../scripts/personal-sensor-pm.mjs";
+import { collectPersonalStation } from "../scripts/personal-sensor-community.mjs";
+import { PERSONAL_SENSOR_SOURCE as source } from "../scripts/data-sources/personal-sensor-source.mjs";
 
 const chip = "esp8266-13753058";
 const header = "Time;SDS_P1;SDS_P2;BME280_temperature;BME280_humidity;BME280_pressure\n";
@@ -26,6 +27,7 @@ test("the personal chart gets real PM during a Madavi outage, then merges recove
   const options = { historyFile: join(root, "history.json"), outputFile: join(root, "public.json"), thermostat: { env: {} } };
   let recovered = false;
   const fetchImpl = async (url) => {
+    if (url.pathname === "/airrohr/v1/sensor/101312/") return Response.json([]);
     if (url.hostname === "data.sensor.community") {
       assert.equal(url.pathname, "/airrohr/v1/sensor/101311/");
       return Response.json([
@@ -55,7 +57,58 @@ test("the personal chart gets real PM during a Madavi outage, then merges recove
   assert.equal(offline.updatedAt, next.updatedAt);
 });
 
+test("the outdoor BME uses its own live readings and archive even when Madavi is down and PM backfill is done", async () => {
+  const root = await mkdtemp(join(tmpdir(), "personal-bme-"));
+  const day = "2026-10-29";
+  const options = { historyFile: join(root, "history.json"), outputFile: join(root, "public.json"), thermostat: { env: {} } };
+  await writeFile(options.historyFile, JSON.stringify({ sensorId: chip, collection: { pmArchive: { since: day, days: { [day]: "done" } } } }));
+  const climateUrls = [];
+  const bme = (time, values) => ({ ...pmPacket(time, values), sensor: { id: 101312, sensor_type: { name: "BME280" } } });
+  let recover = false;
+  const fetchImpl = async (url) => {
+    if (url.pathname === "/airrohr/v1/sensor/101312/") return Response.json([
+      bme("2026-10-30 20:05:12", { temperature: "0", humidity: "85.09", pressure: "92700", P1: "400" }),
+      bme("2026-10-30 20:06:00", { temperature: "", humidity: "101" }),
+      bme("2026-10-30 21:00:00", { temperature: "42", humidity: "90" }),
+      pmPacket("2026-10-30 20:06:10", { temperature: "50" }),
+    ]);
+    if (url.pathname === `/${day}/${day}_bme280_sensor_101312.csv`) {
+      climateUrls.push(url.pathname);
+      return new Response("sensor_id;sensor_type;lat;lon;timestamp;temperature;humidity\n"
+        + "101312;BME280;42.128;23.224;2026-10-29T23:51:01;-2;80\n"
+        + "101312;BME280;42.128;23.224;2026-10-29T23:56:30;;81\n"
+        + "101311;SDS011;42.128;23.224;2026-10-29T23:59:00;99;99\n");
+    }
+    if (recover && url.pathname === "/csvfiles.php") return new Response(`<a href='${todayPath}'>today</a>`);
+    if (recover && url.pathname.endsWith(todayPath)) return new Response(csv);
+    throw new Error("offline");
+  };
+  const first = await fetchPersonalSensor(now, { ...options, fetchImpl });
+  assert.deepEqual(first.latest.temperature, { value: 0, timestamp: "2026-10-30T20:05:12.000Z" });
+  assert.deepEqual(first.latest.humidity, { value: 85.09, timestamp: first.latest.temperature.timestamp });
+  assert.equal(first.climateFresh, true);
+  assert.equal(first.latest.pressure, undefined);
+  assert.equal(first.latest.pm10, undefined);
+  assert.equal(first.points.length, 2);
+  assert.equal(first.points[0].temperature, -2);
+  assert.equal(first.points[0].humidity, 81);
+  assert.equal(first.points[0].observedAt.temperature, day + "T23:51:01.000Z");
+  assert.equal(first.points[0].observedAt.humidity, day + "T23:56:30.000Z");
+  assert.equal(first.collection.climateArchive.days[day], "done");
+  assert.equal(first.collection.pmArchive.days[day], "done");
+  recover = true;
+  const second = await fetchPersonalSensor(now, { ...options, fetchImpl });
+  assert.equal(second.points.length, 2);
+  assert.equal(second.latest.temperature.value, 1.5, "a newer Madavi observation wins");
+  assert.equal(second.latest.humidity.value, 43.85);
+  assert.equal(climateUrls.length, 1);
+  const offline = await fetchPersonalSensor(new Date(now.getTime() + 3_600_000), { ...options, fetchImpl: async () => { throw Error("offline"); } });
+  assert.deepEqual(offline.latest, second.latest);
+  assert.equal(offline.climateFresh, false);
+});
+
 test("late PM archives retry after cooldown, fill only their station and UTC day, and never redownload a completed day", async () => {
+  const collectPersonalPm = (...args) => collectPersonalStation(source.pm, ...args);
   const day = "2026-10-29";
   const firstTry = new Date("2026-10-30T01:00:00Z");
   const tried = [];

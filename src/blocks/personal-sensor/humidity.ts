@@ -27,6 +27,11 @@ export function absoluteHumidityPoints(points: SensorPoint[], key: HumidityKey, 
 export const ventilationThresholdC = 2;
 export const maxComparisonMinutes = 15;
 
+// Older snapshots only report the status of the entire collector.
+export function outdoorClimateAvailable(data: PersonalSensorData | null) {
+  return data?.climateFresh ?? (data?.status === "ok");
+}
+
 export function currentHumidity(data: PersonalSensorData | null, now: number) {
   const { temperature, humidity } = data?.latest ?? {};
   const indoor = Array.isArray(data?.govee?.points) ? data.govee.points.at(-1) : undefined;
@@ -37,7 +42,7 @@ export function currentHumidity(data: PersonalSensorData | null, now: number) {
   const indoorDewPoint = indoor && inside && data?.govee?.status === "ok" && now - Date.parse(inside.timestamp) <= 45 * 60_000
     ? dewPointC(indoor.temperature, indoor.humidity) : null;
 
-  if (!outside || !inside || !temperature || !humidity || indoorDewPoint == null || data?.status !== "ok"
+  if (!outside || !inside || !temperature || !humidity || indoorDewPoint == null || !outdoorClimateAvailable(data)
     || now - Date.parse(outside.timestamp) > 30 * 60_000
     || Math.abs(Date.parse(outside.timestamp) - Date.parse(inside.timestamp)) > maxComparisonMinutes * 60_000) {
     return { readings, indoorDewPoint, ventilation: null };

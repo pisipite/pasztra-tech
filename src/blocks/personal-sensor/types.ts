@@ -60,6 +60,7 @@ export interface PersonalSensorData {
   checkedAt: string;
   updatedAt: string | null;
   status: "ok" | "stale" | "unavailable";
+  climateFresh?: boolean;
   error?: string | null;
   bucketMinutes: number;
   latest: Partial<Record<OutdoorSensorMetric, { value: number; timestamp: string }>>;

@@ -11,7 +11,7 @@ import { PersonalSensorPlot } from "./PersonalSensorPlot";
 import { personalSensorGroups, SensorGroupPicker } from "./SensorGroupPicker";
 import { useSensorFilters } from "./useSensorFilters";
 import { SensorClimateHighlights } from "./SensorClimateHighlights";
-import { absoluteHumidityPoints, currentHumidity } from "./humidity";
+import { absoluteHumidityPoints, currentHumidity, outdoorClimateAvailable } from "./humidity";
 import { lastDailyParticulate, PARTICULATE_LIMITS, PARTICULATE_SOURCES, pm10DailyLimit, pm10LimitForDay, WHO_PM25_DAILY_GUIDELINE } from "./particulateReference";
 import type { OutdoorSensorMetric, SensorMetric } from "./types";
 import type { PersonalSensorFeed } from "./usePersonalSensor";
@@ -162,7 +162,7 @@ export function PersonalSensor({ sensor }: { sensor: PersonalSensorFeed }) {
         const valid = latest && Number.isFinite(latest.value) && Number.isFinite(timestamp) && timestamp <= clock;
         const maxAge = isGovee ? 45 : isIndoor ? thermostat?.maxAgeMinutes ?? 45 : 30;
         const old = valid && (clock - timestamp > maxAge * 60_000 || (isIndoor && thermostat?.status !== "ok")
-          || (isGovee && govee?.status !== "ok") || (key === "absoluteHumidity" && data?.status !== "ok"));
+          || (isGovee && govee?.status !== "ok") || (key === "absoluteHumidity" && !outdoorClimateAvailable(data)));
         const timeLabel = old ? "Korábbi" : isGovee ? "Lekérdezve" : isIndoor ? "Jelentve" : derived ? "Számított" : "Mérés";
         const missing = isBattery ? "Nincs iSolarCloud-mérés" : isGovee ? "Nincs Govee-adat"
           : isIndoor ? "Nincs termosztátjelentés" : derived ? "Nincs mérési pár" : "Nincs mérés";
