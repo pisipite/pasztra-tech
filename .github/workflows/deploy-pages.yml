@@ -1,5 +1,5 @@
 name: Deploy to Cloudflare Workers
-run-name: ${{ inputs.translate_news_url != '' && 'Hírfordítás' || github.event_name == 'push' && 'Weboldal frissítése' || 'Adatfrissítés' }}
+run-name: ${{ inputs.translate_news_url != '' && 'Hírfordítás' || inputs.background_refresh == true && 'Automatikus adatfrissítés (Cloudflare)' || github.event_name == 'push' && 'Weboldal frissítése' || 'Adatfrissítés' }}
 
 on:
   push:
@@ -8,6 +8,11 @@ on:
     - cron: "17,37,57 * * * *"
   workflow_dispatch:
     inputs:
+      background_refresh:
+        description: "Cloudflare időzítő által indított adatgyűjtés"
+        required: false
+        default: false
+        type: boolean
       translate_news_url:
         description: "Csak ezt a hírcikket fordítsa magyarra"
         required: false

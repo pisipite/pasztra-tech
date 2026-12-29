@@ -1,6 +1,6 @@
 # Élő adatok beállítása
 
-Az oldal 20 percenként ütemezett GitHub Actions-futással frissíti az adatfájlokat a védett Cloudflare Worker alatt. Változatlan kódnál a kész weboldal újrahasználható, nem fut teljes build. Az ütemezés szolgáltatási terhelés vagy üzemzavar esetén késhet. A felhasználónevek, jelszavak és API-kulcsok nem kerülnek bele a weboldalba vagy a build eredményébe.
+A GitHub 20 percenkéntre ütemezett adatgyűjtését egy független, negyedórás Cloudflare-időzítő egészíti ki. Ehhez egyszer be kell állítani a [Worker-tokenjét](cloudflare.md#automatikus-adatgyűjtés-látogató-nélkül); utána látogató nélkül is kér frissítést. Az adatokat továbbra is GitHub Actions gyűjti és teszi közzé. Változatlan kódnál nem fut teljes build. A felhasználónevek, jelszavak és API-kulcsok nem kerülnek bele a weboldalba.
 
 ## 1. Cloudflare Access és közzététel
 

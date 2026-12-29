@@ -30,6 +30,15 @@ node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('b
 
 Illeszd be a GitHub Secret értékeként, tartsd meg jelszókezelőben, utána ürítsd a vágólapot (`Set-Clipboard -Value ''`). Ne generáld újra futtatásonként: a korábban mentett csomag csak azzal a kulccsal fejthető vissza, amellyel készült. A Cloudflare Service Token lejárata esetén a két Service Token Secretet cseréld, az előzménykulcsot ne.
 
+## Automatikus adatgyűjtés látogató nélkül
+
+1. A GitHub személyes **Settings → Developer settings → Personal access tokens → Fine-grained tokens** menüjében készíts külön tokent. **Repository access:** csak `pisipite/pasztra-tech`; **Repository permissions → Actions: Read and write**. Nem kell kódírási jogosultság. Jegyezd fel a lejáratot; lejárat előtt cseréld a tokent.
+2. **Cloudflare → Workers & Pages → az oldalt kiszolgáló Worker → Settings → Variables and Secrets → Add**. Típus: **Secret**, név: `PASZTRA_DISPATCH_TOKEN`, érték: az új GitHub-token. Mentsd és alkalmazd (**Deploy**). A tokennek a Workerben van a helye, nem a böngészőben vagy a GitHub Actions Secretsben.
+3. Pushold a módosítást a `main` ágra. A sikeres közzététel után a Worker **Settings → Triggers / Cron Triggers** részében keresd ezt: `8,23,38,53 * * * *` (UTC). Nem kell kézzel második triggert létrehozni. Az első beállítás terjedése akár 15 perc lehet.
+4. Hagyd bezárva az oldalt. A GitHub **Actions → Deploy to Cloudflare Workers** listájában az **Automatikus adatfrissítés (Cloudflare)** nevű futás a Worker kérése; a GitHub eseménytípusa ilyenkor `workflow_dispatch`, nem `schedule`. Ha a GitHub saját ütemezése rendben gyűjt, helyes, hogy nem jelenik meg külön Cloudflare-indítás.
+
+Az ellenőrzés a teljes adatgyűjtések állapotát figyeli, nem a látogatásokat vagy a hírfordítások idejét. Ha 30 perc telt el a legutóbbi sikeres gyűjtés kezdete óta, a következő ellenőrzés normál frissítést kér; nem szakít meg futó gyűjtést. Ez rendes működés mellett 30–45 perces indítási időközt céloz akkor is, ha a GitHub ütemezése késik. Nem garancia új mérésre: a GitHub-futtatógép, az érzékelő és a külső API is lehet elérhetetlen. Ha nincs automatikus futás és az adatok régiek, a Worker cron-eseményeinél ellenőrizd a hibát (pl. lejárt token: HTTP 401; jogosultsághiány: HTTP 403).
+
 ## Átállás és ellenőrzés
 
 1. A fenti változókat és titkokat a push előtt add meg. A push után a **Deploy to Cloudflare Workers** workflow indul. Nem áll vissza a GitHub Pagesre, ha a védett útvonal vagy bármelyik hitelesítés hibás.

@@ -15,7 +15,7 @@ pnpm dev
 
 A GitHub Actions a mérési adatokat a **Cloudflare Access** által védett Workerre teszi közzé. Az e-mailes belépés az oldalra és a közvetlen adatfájlokra is vonatkozik. A [Cloudflare útmutató](docs/cloudflare.md) tartalmazza a beállításokat és a régi Pages oldal biztonságos lekapcsolását.
 
-A `.github/workflows/deploy-pages.yml` neve a kézi frissítőgomb miatt változatlan. A 20 percenkénti frissítés megvárja az aktív futást; csak kódfrissítés vagy a kézi `force_refresh` helyreállítás szakíthatja meg. A GitHub ütemezése és a futtatógépek elérhetősége miatt a tényleges frissítés késhet.
+A gyűjtéshez nem kell nyitva lennie az oldalnak. A GitHub saját időzítése mellett a Cloudflare Worker negyedóránként ellenőrzi a gyűjtést. Ha a legutóbbi sikeres gyűjtés kezdete óta eltelt 30 perc, és nincs már aktív frissítés, a Worker elindítja a meglévő workflow-t. A hírfordítás nem számít adatgyűjtésnek. **Egyszeri beállítás:** [a Worker titkos GitHub-tokenje](docs/cloudflare.md#automatikus-adatgyűjtés-látogató-nélkül). Szolgáltatói hiba, lejárt token vagy elérhetetlen GitHub-futtatógép esetén a frissítés késhet.
 
 ### Gyors frissítési útvonalak
 
